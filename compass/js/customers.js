@@ -52,12 +52,15 @@ V.customer = name => {
   }
   if (u.tab === "sales") { const F = { all: () => 1, quote: r => r.kind === "quote", order: r => r.kind === "order", inv: r => r.invoiced, unpaid: r => r.invoiced && !r.paid };
     body = `<div class="tbar">${chips("c-" + name, "st", [["all", "All", s.rows.length], ["quote", "Quotes", s.quotes.length], ["order", "Orders", s.orders.length], ["inv", "Invoices", s.rows.filter(F.inv).length], ["unpaid", "Unpaid", s.unpaid.length]])}</div><div class="card">${docTable("c-s-" + name, s.rows.filter(F[u.st] || F.all))}</div>`; }
-  if (u.tab === "wines") body = `<div class="card">${table("c-w-" + name, [
+  if (u.tab === "wines") { const words = norm(u.q || "").split(/\s+/).filter(Boolean);
+    const bought = !words.length ? s.top : s.top.filter(t => { const p = PM[t.sku] || {}, hay = norm([pname(t.sku), t.sku, p.brand, p.region, p.appellation, p.grape, p.country].filter(Boolean).join(" ")); return words.every(w => hay.includes(w)); });
+    body = `<div class="tbar"><input class="inp" style="width:340px;max-width:100%" type="search" placeholder="Has ${esc(name)} bought…? Wine, producer, SKU" value="${esc(u.q || "")}" data-in="uiSet" data-v="c-${esc(name)}" data-key="q"><span class="sp"></span>
+      ${words.length ? `<span class="small ${bought.length ? "" : "red"}">${bought.length ? `Yes: ${plural(bought.length, "wine")}, ${num(sum(bought, t => t.qty))} btl` : "Not in their Nov–Dec 2026 purchases"}</span>` : ""}</div><div class="card">${table("c-w-" + name, [
       { k: "sku", l: "Wine", s: t => pname(t.sku), f: t => plink(t.sku) + `<div class="small muted">${esc(t.sku)}</div>` }, { k: "qty", l: "Bottles", n: 1 }, { k: "n", l: "Orders", n: 1 }, { k: "last", l: "Last bought", f: t => fmtD(t.last) },
       { k: "price", l: "Last price", n: 1, f: t => money(t.price, 2) }, { k: "ws", l: "Wholesale", n: 1, s: t => PM[t.sku]?.ws || 0, f: t => PM[t.sku] ? money(PM[t.sku].ws, 2) : "" },
       { k: "avail", l: "Available", n: 1, s: t => PM[t.sku]?.avail ?? -1, f: t => PM[t.sku] ? `<span class="${PM[t.sku].avail <= 0 ? "red" : ""}">${num(PM[t.sku].avail)}</span>` : "" },
       { k: "st", l: "Stock", s: t => PM[t.sku]?.status || "", f: t => PM[t.sku] ? statusBadge(PM[t.sku].status) : "" },
-      { k: "a", l: "", sort: false, f: t => `<button class="btn sm" data-act="custQuoteSku" data-c="${esc(name)}" data-sku="${esc(t.sku)}">+ Quote</button>` }], s.top, { sort: "qty", dir: -1, empty: "No wine bought in Nov–Dec." })}</div>`;
+      { k: "a", l: "", sort: false, f: t => `<button class="btn sm" data-act="custQuoteSku" data-c="${esc(name)}" data-sku="${esc(t.sku)}">+ Quote</button>` }], bought, { sort: "qty", dir: -1, empty: words.length ? "No purchase matches this search." : "No wine bought in Nov–Dec." })}</div>`; }
   if (u.tab === "account") { const ages = s.unpaid.map(r => dayDiff(r.date, ASOF));
     body = `<div class="grid g4 mb">${kpi("Balance due", money(custDue(name), 2), c.hold ? "credit hold" : "Cin7 " + money(c.due, 2) + " + invoiced here")}${kpi("Unpaid invoices", s.unpaid.length, money(sum(s.unpaid, r => r.due)))}${kpi("Oldest unpaid", ages.length ? Math.max(...ages) + " days" : "—", "")}${kpi("Credit limit", p.credit ? money(p.credit) : "—", "terms " + c.terms)}</div>
     <div class="card"><h3>Unpaid invoices<span class="r">${s.unpaid.length ? `<button class="btn sm" data-act="custRemind" data-c="${esc(name)}">Payment reminder</button>` : ""}</span></h3>${table("c-a-" + name, [{ k: "no", l: "Order", f: r => dlink(r) }, { k: "date", l: "Date", f: r => fmtD(r.date) },
