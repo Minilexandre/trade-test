@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compass</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="styles.css?1253109">
+</head>
+<body>
+<div class="gate" id="gate"><div class="card"><h1>Compass</h1><p class="small muted" id="gateMsg"></p>
+<form id="gateForm" hidden><input id="gateEmail" type="email" placeholder="Email" autocomplete="username" required>
+<input id="gatePw" type="password" placeholder="Password" autocomplete="current-password" required><button class="btn pri" id="gateBtn">Sign in</button></form></div></div>
+<div class="savestate noprint" id="saveState"></div>
+<div class="app" id="app" hidden>
+  <aside class="side">
+    <a class="brand" href="#/home"><img id="logoW" alt="Galiena"><span>Compass</span></a>
+    <ul class="nav" id="nav"></ul>
+    <a class="sync off" id="syncSt" href="#/b2b"></a>
+    <div class="side-foot">
+      <label>View as<select id="roleSel"><option value="sales">Sales</option><option value="admin">Sales admin</option><option value="purchasing">Purchasing</option><option value="warehouse">Warehouse</option></select></label>
+      <a href="#/settings" class="set">⚙ Settings</a>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <button class="btn menu" id="menuBtn" aria-label="Menu">☰</button>
+      <div class="search"><span class="mag">⌕</span><input id="gq" placeholder="Search wines, customers, documents…" autocomplete="off"><div class="gres" id="gres"></div></div>
+      <div class="snap" id="snap"></div>
+      <div class="who"><span id="meName"></span><div class="av" id="avatar"></div></div>
+    </header>
+    <main id="page"></main>
+  </div>
+</div>
+<div class="modal-bg" id="modal"><div class="modal" id="modalBox"></div></div>
+<div class="toast" id="toast"></div>
+<div id="lists"></div>
+<div id="printArea"></div>
+<script src="online.js?1253109"></script>
+</body>
+</html>
