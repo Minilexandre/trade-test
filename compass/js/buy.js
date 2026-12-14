@@ -59,8 +59,8 @@ V.po = id => {
         <td class="n">${ed ? `<input class="q w" type="number" step="0.01" value="${l.cost}" data-in="poLine" data-id="${id}" data-i="${j}" data-f="cost">` : num(l.cost, 2)}</td><td class="n">${num(l.qty * l.cost, 2)}</td>
         ${ed ? `<td><button class="btn sm danger" data-act="poDelLine" data-id="${id}" data-i="${j}">✕</button></td>` : ""}</tr>`; }).join("") || `<tr><td colspan="8" class="empty">No line yet.</td></tr>`}</tbody>
       <tfoot><tr><td colspan="3">Total</td><td class="n">${num(sum(po.lines, l => l.qty))}</td><td class="n">${num(sum(po.lines, l => l.qty / caseSizeOf(PM[l.sku])), 1)}</td><td></td><td class="n">${cur} ${num(poValue(po), 2)}</td>${ed ? "<td></td>" : ""}</tr></tfoot></table></div>
-      ${ed ? `<div class="tbar" style="margin:12px 0 0"><input class="inp" list="prodList" id="poAdd" placeholder="Add a wine by name or SKU…" style="flex:1"><button class="btn" data-act="poAddLine" data-id="${id}">Add</button></div>` : ""}</div>
-    <div><div class="card"><h3>Terms</h3><div class="form" style="grid-template-columns:1fr 1fr"><label class="full">Supplier<input list="supList" value="${esc(po.supplier)}" data-in="poField" data-id="${id}" data-f="supplier"></label>
+      ${ed ? `<div class="tbar" style="margin:12px 0 0"><input class="inp" data-pick="wine" autocomplete="off" id="poAdd" placeholder="Add a wine by name or SKU…" style="flex:1"><button class="btn" data-act="poAddLine" data-id="${id}">Add</button></div>` : ""}</div>
+    <div><div class="card"><h3>Terms</h3><div class="form" style="grid-template-columns:1fr 1fr"><label class="full">Supplier<input data-pick="sup" autocomplete="off" value="${esc(po.supplier)}" data-in="poField" data-id="${id}" data-f="supplier"></label>
       <label>Currency<select data-in="poField" data-id="${id}" data-f="currency">${["EUR", "SGD", "USD", "GBP", "CHF"].map(c => `<option ${cur === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
       <label>Incoterm<select data-in="poField" data-id="${id}" data-f="incoterm">${["EXW", "FCA", "FOB", "CIF", "DAP", "DDP"].map(c => `<option ${po.incoterm === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
       <label>Supplier invoice no.<input value="${esc(po.invNo || "")}" data-in="poField" data-id="${id}" data-f="invNo"></label><label>Ready date<input type="date" value="${esc(po.ready || "")}" data-in="poField" data-id="${id}" data-f="ready"></label>
@@ -84,7 +84,7 @@ V.poimport = () => {
       <textarea class="big" id="impText" style="min-height:130px" placeholder="Saint-Aubin 1er Cru En Remilly 2024   60   32,50   1 950,00">${esc(IMP.text)}</textarea>
       <div style="display:flex;gap:8px;margin-top:10px"><button class="btn pri" data-act="impRead" ${IMP.busy ? "disabled" : ""}>${IMP.busy ? "Reading…" : "Read invoice"}</button><button class="btn" data-act="impExample">Example (new vintage)</button><button class="btn ghost" data-act="impClear">Clear</button></div>
       ${IMP.note ? `<div class="notice info" style="margin:12px 0 0">${IMP.note}</div>` : ""}</div>
-    <div class="card"><h3>2 · Supplier</h3><div class="form"><label class="full">Domain / supplier<input id="impSup" list="supList" value="${esc(IMP.supplier)}" data-in="impField" data-f="supplier"></label>
+    <div class="card"><h3>2 · Supplier</h3><div class="form"><label class="full">Domain / supplier<input id="impSup" data-pick="sup" autocomplete="off" value="${esc(IMP.supplier)}" data-in="impField" data-f="supplier"></label>
       <label>Supplier invoice no.<input id="impInv" value="${esc(IMP.invNo)}" data-in="impField" data-f="invNo"></label><label>Invoice date<input type="date" id="impDate" value="${esc(IMP.date)}" data-in="impField" data-f="date"></label>
       <label>Currency<select data-in="impField" data-f="currency">${["EUR", "SGD", "USD", "GBP", "CHF"].map(c => `<option ${IMP.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></label></div>
       ${L.length ? `<div class="grid g3" style="margin-top:14px">${kpi("Matched", L.filter(l => stat(l) === "ok").length, "existing SKUs")}${kpi("New vintages", L.filter(l => stat(l) === "vint").length, "1 click each")}${kpi("New wines", L.filter(l => stat(l) === "new").length, "form to fill")}</div>` : ""}</div></div>
@@ -92,7 +92,7 @@ V.poimport = () => {
     ${L.map((l, i) => { const s = stat(l); return `<tr><td class="small" style="max-width:280px"><span class="conf ${s === "ok" ? (l.conf >= .6 ? "hi" : "mid") : s === "vint" ? "mid" : "lo"}"></span>${esc(l.desc)}</td>
       <td>${s === "ok" ? `<select class="inp" style="max-width:420px" data-in="impSku" data-i="${i}">${[...new Set([l.sku, ...(l.alts || [])])].filter(s => PM[s]).map(s => `<option value="${esc(s)}" ${s === l.sku ? "selected" : ""}>${esc(pname(s))} · ${esc(s)}</option>`).join("")}<option value="">— none of these —</option></select>`
         : s === "vint" ? `<div>${badge("new vintage " + l.vint, "au")} of ${plink(l.vintOf)}</div><div style="margin-top:6px;display:flex;gap:6px"><button class="btn sm gold" data-act="impVint" data-i="${i}">Create ${esc(l.vint)}</button><button class="btn sm" data-act="impNew" data-i="${i}">Edit first…</button></div>`
-        : `<div>${badge("not in Galiena", "r")}</div><div style="margin-top:6px;display:flex;gap:6px"><button class="btn sm pri" data-act="impNew" data-i="${i}">Create product…</button><input class="inp" style="width:220px" list="prodList" placeholder="or pick an existing wine" data-in="impPick" data-i="${i}"></div>`}</td>
+        : `<div>${badge("not in Galiena", "r")}</div><div style="margin-top:6px;display:flex;gap:6px"><button class="btn sm pri" data-act="impNew" data-i="${i}">Create product…</button><input class="inp" style="width:220px" data-pick="wine" autocomplete="off" placeholder="or pick an existing wine" data-in="impPick" data-i="${i}"></div>`}</td>
       <td class="n"><input class="q" type="number" value="${l.qty}" data-in="impLine" data-i="${i}" data-f="qty"></td><td class="n"><input class="q w" type="number" step="0.01" value="${l.cost}" data-in="impLine" data-i="${i}" data-f="cost"></td>
       <td class="n">${num(l.qty * l.cost, 2)}</td><td><button class="btn sm danger" data-act="impDel" data-i="${i}">✕</button></td></tr>`; }).join("")}</tbody>
     <tfoot><tr><td colspan="2">Total</td><td class="n">${num(sum(L, l => l.qty))}</td><td></td><td class="n">${IMP.currency} ${num(sum(L, l => l.qty * l.cost), 2)}</td><td></td></tr></tfoot></table></div>
@@ -162,7 +162,7 @@ async function claudeInvoice(src) {
   const j = await claude(sys, content, schema);
   return { supplier: j.supplier, invNo: j.invoice_no, date: /^\d{4}-\d{2}-\d{2}$/.test(j.date) ? j.date : "", currency: j.currency || "EUR", lines: j.lines.map(l => ({ desc: l.description, vint: /^\d{4}$/.test(l.vintage) ? l.vintage : "", qty: l.bottles, cost: l.unit_price })) };
 }
-const domainFor = s => { const n = norm(s); if (!n) return ""; const ds = [...new Set(products.map(p => p.brand).filter(Boolean))]; return ds.find(d => norm(d) === n) || ds.find(d => n.includes(norm(d).replace(/^(domaine|chateau|maison|champagne) /, ""))) || ds.find(d => norm(d).includes(n)) || s; };
+const domainFor = s => { const n = norm(s); if (!n) return ""; const ds = supplierNames(); return ds.find(d => norm(d) === n) || ds.find(d => n.includes(norm(d).replace(/^(domaine|chateau|maison|champagne) /, ""))) || ds.find(d => norm(d).includes(n)) || s; };
 
 /* ---------- SHIPMENTS ---------- */
 const SHIP_FLOW = ["Planning", "Booked", "On water", "Arrived", "Cleared", "Delivered"];
@@ -239,8 +239,8 @@ const shipText = s => { const pk = packing(s); return `Shipment ${s.ref} · ${s.
 function receivePO(po) { if (po.status === "Received") return; po.status = "Received"; po.received = today(); PO.upsert(po); }
 
 Object.assign(ACT, {
-  poNew() { modal("New purchase order", `<div class="form"><label class="full">Supplier (domain)<input id="poSup" list="supList" placeholder="e.g. Domaine Example"></label></div>`, `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="poCreate">Create</button>`); },
-  poCreate() { const s = $("#poSup").value.trim(); if (!s) return; const po = newPO(s); closeModal(); location.hash = "#/po/" + po.id; },
+  poNew() { modal("New purchase order", `<div class="form"><label class="full">Supplier (domain)<input id="poSup" data-pick="sup" autocomplete="off" placeholder="e.g. Domaine Example"></label></div>`, `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="poCreate">Create</button>`); },
+  poCreate() { const s = resolvePick("sup", $("#poSup").value); if (!s) { toast("Pick a supplier from the list, or create it with “+ New supplier/producer”"); return; } const po = newPO(s); closeModal(); location.hash = "#/po/" + po.id; },
   poNewFor(el) { const po = newPO(el.dataset.s); location.hash = "#/po/" + po.id; },
   addToPO(el) { const made = addToPOs([{ sku: el.dataset.sku, qty: +el.dataset.q || caseSizeOf(PM[el.dataset.sku]) }]); const id = Object.values(made)[0]; toast("Added to " + id); location.hash = "#/po/" + id; },
   sugSel(el) { const s = ui("purch").sel; s[el.dataset.sku] = !s[el.dataset.sku]; rerender(); },
@@ -260,7 +260,7 @@ Object.assign(ACT, {
   poCsv(el) { const po = PO.get(el.dataset.id); saveFile(`${po.id}-cin7.csv`, csv([["Supplier", "SupplierInvoiceNumber", "ProductCode", "ProductName", "Quantity", "Price", "Currency"], ...po.lines.map(l => [po.supplier, po.invNo || "", l.sku, pname(l.sku), l.qty, l.cost, po.currency || "EUR"])])); },
   poToShip(el) { const po = PO.get(el.dataset.id); let sid = $("#poShip").value; if (!sid) { toast("Choose a shipment"); return; } if (sid === "__new") sid = newShip().id;
     const s = SHIP.get(sid); s.pos = [...new Set([...(s.pos || []), po.id])]; SHIP.upsert(s); po.shipment = sid; po.status = "Shipped"; PO.upsert(po); location.hash = "#/shipment/" + sid; },
-  poVint(el) { const id = el.dataset.id; modal("New vintage on this PO", `<div class="form"><label class="full">Wine you already sell<input id="pvW" list="prodList" placeholder="e.g. producer, village, vineyard"></label><label>New vintage<input id="pvV" value="${+ASOF.slice(0, 4) - 2}"></label><label>Bottles<input id="pvQ" type="number" value="12"></label></div>`,
+  poVint(el) { const id = el.dataset.id; modal("New vintage on this PO", `<div class="form"><label class="full">Wine you already sell<input id="pvW" data-pick="wine" autocomplete="off" placeholder="e.g. producer, village, vineyard"></label><label>New vintage<input id="pvV" value="${+ASOF.slice(0, 4) - 2}"></label><label>Bottles<input id="pvQ" type="number" value="12"></label></div>`,
     `<button class="btn" data-act="closeModal">Cancel</button><button class="btn gold" data-act="poVintGo" data-id="${id}">Create & add</button>`); },
   poVintGo(el) { const po = PO.get(el.dataset.id); const base = skuFromInput($("#pvW").value); if (!base) { toast("Choose a wine"); return; } const v = $("#pvV").value.trim(); if (!/^\d{4}$/.test(v)) { toast("Vintage = 4 digits"); return; }
     const ex = products.find(p => p.brand === PM[base].brand && norm(p.name.replace(/\b(19|20)\d{2}\b/g, "")) === norm(PM[base].name.replace(/\b(19|20)\d{2}\b/g, "")) && String(p.vint).slice(-2) === v.slice(-2));
@@ -294,12 +294,13 @@ Object.assign(ACT, {
   /* shipments */
   shipNew() { location.hash = "#/shipment/" + newShip().id; },
   shipNext(el) { const s = SHIP.get(el.dataset.id); s.status = SHIP_FLOW[SHIP_FLOW.indexOf(s.status) + 1]; (s.events ||= []).push({ date: ASOF, text: "Status: " + s.status, place: "" }); SHIP.upsert(s);
-    if (["Arrived", "Cleared", "Delivered"].includes(s.status)) (s.pos || []).forEach(id => { const po = PO.get(id); if (po) receivePO(po); }); rerender(); },
+    if (s.status === "Delivered") (s.pos || []).forEach(id => { const po = PO.get(id); if (po) receivePO(po); }); rerender(); },
   shipAddPO(el) { const s = SHIP.get(el.dataset.id); const id = $("#shipAddPO").value; s.pos = [...new Set([...(s.pos || []), id])]; SHIP.upsert(s); const po = PO.get(id); po.shipment = s.id; po.status = "Shipped"; PO.upsert(po); rerender(); },
   shipRemPO(el) { const s = SHIP.get(el.dataset.id); s.pos = s.pos.filter(p => p !== el.dataset.po); SHIP.upsert(s); const po = PO.get(el.dataset.po); if (po) { po.shipment = ""; if (po.status !== "Received") po.status = "Confirmed"; PO.upsert(po); } rerender(); },
   shipDel(el) { if (!confirm("Delete this shipment?")) return; const s = SHIP.get(el.dataset.id); (s.pos || []).forEach(id => { const po = PO.get(id); if (po) { po.shipment = ""; if (po.status !== "Received") po.status = "Confirmed"; PO.upsert(po); } }); SHIP.remove(s.id); location.hash = "#/shipments"; },
   shipEvent(el) { const s = SHIP.get(el.dataset.id); let t = $("#evT").value; if (t === "Other…") t = prompt("Milestone") || ""; if (!t) return; (s.events ||= []).push({ date: $("#evD").value || ASOF, text: t, place: $("#evP").value });
-    if (/Departed|Loaded/.test(t) && SHIP_FLOW.indexOf(s.status) < 2) s.status = "On water"; if (/Arrived|Discharged/.test(t) && SHIP_FLOW.indexOf(s.status) < 3) { s.status = "Arrived"; (s.pos || []).forEach(id => { const po = PO.get(id); if (po) receivePO(po); }); }
+    if (/Departed|Loaded/.test(t) && SHIP_FLOW.indexOf(s.status) < 2) s.status = "On water"; if (/Arrived|Discharged/.test(t) && SHIP_FLOW.indexOf(s.status) < 3) { s.status = "Arrived"; }
+    if (/Delivered to/.test(t)) { s.status = "Delivered"; (s.pos || []).forEach(id => { const po = PO.get(id); if (po) receivePO(po); }); }
     if (/Customs/.test(t) && SHIP_FLOW.indexOf(s.status) < 4) s.status = "Cleared"; if (/Delivered/.test(t)) s.status = "Delivered"; SHIP.upsert(s); rerender(); },
   shipPrint(el) { const s = SHIP.get(el.dataset.id); printText(shipText(s), "Packing list " + s.ref); },
   shipMail(el) { const s = SHIP.get(el.dataset.id); showMail(`Packing list ${s.ref}`, settings.fwdEmail, shipText(s)); },

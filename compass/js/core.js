@@ -59,7 +59,9 @@ const printText = (txt, title) => printHTML(`<div class="doc" style="min-height:
 /* ---------- settings ---------- */
 const DEF_SETTINGS = { me: "Me", role: "sales", aiKey: "", aiModel: "claude-opus-5-5", targetWeeks: 8, leadWeeks: 10,
   whEmail: "", purchEmail: "", fwdEmail: "", acctEmail: "", defaultWh: "", quoteDays: 14 };
-const settings = new Proxy(Object.assign({}, DEF_SETTINGS, store.get("settings", {})), { set(t, k, v) { t[k] = v; store.set("settings", t); return true; } });
+const settings = new Proxy(Object.assign({}, DEF_SETTINGS, store.get("settings", {})), { set(t, k, v) {
+  if (k !== "sbSession") { const s = store.get("settings", {}).sbSession; if (s && t.sbSession && s.exp > t.sbSession.exp) t.sbSession = s; } /* another tab renewed the portal session: keep the newer one */
+  t[k] = v; store.set("settings", t); return true; } });
 const ROLES = { sales: "Sales", admin: "Sales admin", purchasing: "Purchasing", warehouse: "Warehouse" };
 
 /* ---------- products ---------- */
@@ -99,8 +101,8 @@ function addProduct(n) { NEWP.upsert(Object.assign({ id: n.sku }, n)); const p =
 const refreshStatus = () => products.forEach(p => p.status = stockStatus(p));
 const pname = sku => PM[sku] ? PM[sku].name : sku;
 const LOCS = [...new Set(products.flatMap(p => p.locs.map(l => l[0])))].sort();
-const DOMAINS = () => Object.values(groupBy(products.filter(p => p.brand), p => p.brand)).map(ps => ({ name: ps[0].brand, ps, region: Object.entries(groupBy(ps, p => p.region || "")).sort((a, b) => b[1].length - a[1].length)[0][0],
-  code: Object.entries(groupBy(ps, p => p.sku.split("-").pop())).sort((a, b) => b[1].length - a[1].length)[0][0], alloc: domainAlloc(ps[0].brand) }));
+const DOMAINS = () => Object.values(groupBy(products.filter(p => p.brand), p => p.brand)).concat(Object.entries(PRODS.all()).filter(([n, o]) => o.created && !products.some(p => p.brand === n)).map(([n]) => Object.assign([], { brand: n }))).map(ps => { const name = ps.brand || ps[0].brand; return { name, ps, region: Object.entries(groupBy(ps, p => p.region || "")).sort((a, b) => b[1].length - a[1].length)[0]?.[0] || PRODS.get(name).region || "",
+  code: Object.entries(groupBy(ps, p => p.sku.split("-").pop())).sort((a, b) => b[1].length - a[1].length)[0]?.[0] || "", alloc: domainAlloc(name) }; });
 
 /* ---------- wine pages & producer pages (Compass v4) ---------- */
 /* v3 used grapes / caseSize / img / score: copy them once into the v4 names (only where the v4 field was never set) */
@@ -168,11 +170,16 @@ const docTotal = d => Math.round((docSub(d) + docGst(d)) * 100) / 100; /* GST in
 function localRow(d) {
   if (d.kind === "credit") return { id: d.id, no: d.crNo, invNo: d.invRef, src: "here", kind: "credit", date: d.date, customer: d.customer, rep: d.rep, ref: d.ref, loc: d.loc, reqBy: "", total: -docTotal(d), due: 0, lines: d.lines, status: "Credit note", ful: "", inv: "", pay: "", open: false, invoiced: false, paid: false, void: false, doc: d };
   const quote = d.kind === "quote";
-  return { id: d.id, no: quote ? d.quoteNo : d.orderNo, invNo: d.invNo, src: "here", kind: d.kind, date: d.date, customer: d.customer, rep: d.rep, ref: d.ref, loc: d.loc,
+  return { id: d.id, no: quote ? d.quoteNo || d.orderNo : d.orderNo || d.quoteNo, invNo: d.invNo, src: "here", kind: d.kind, date: d.date, customer: d.customer, rep: d.rep, ref: d.ref, loc: d.loc,
     reqBy: d.delivery, total: docTotal(d), lines: d.lines, status: d.paid ? "Paid" : d.invNo && !quote ? "Invoiced" : d.status,
     ful: quote ? "" : d.status === "Delivered" ? "FULFILLED" : d.status === "With warehouse" ? "WITH WAREHOUSE" : d.status === "Cancelled" ? "" : "NOT FULFILLED", inv: d.invNo ? "INVOICED" : quote ? "" : "NOT INVOICED",
     pay: d.invNo ? (d.paid ? "PAID" : "UNPAID") : "", open: !quote && d.status === "Authorised", invoiced: !!d.invNo, paid: !!d.paid, void: d.status === "Cancelled" || d.status === "Lost", doc: d };
 }
+/* one list of orders: a quote is an order the client has not confirmed yet (kind "quote" internally) */
+const orderStage = r => r.kind === "credit" ? "Credit note" : r.void ? (r.status === "Lost" ? "Lost" : "Cancelled") : r.kind === "quote" || r.status === "DRAFT" ? "Unconfirmed"
+  : r.ful === "FULFILLED" || (r.src === "cin7" && DISP.get(r.id)?.state === "Delivered") ? "Delivered" : r.ful === "WITH WAREHOUSE" || (r.src === "cin7" && DISP.get(r.id)?.batch) ? "With warehouse" : /PARTIAL/.test(r.ful) ? "Partly delivered" : "Confirmed";
+const STAGES = ["Unconfirmed", "Confirmed", "With warehouse", "Partly delivered", "Delivered", "Credit note", "Lost", "Cancelled"];
+const payState = r => ["Unconfirmed", "Credit note", "Lost", "Cancelled"].includes(orderStage(r)) ? "—" : r.paid ? (r.pay === "CREDITED" ? "Credited" : "Paid") : /PARTIAL/.test(r.pay) ? "Part paid" : "Unpaid";
 /* amount still owed on a sale once its credit notes are taken off */
 const creditMap = docs => docs.reduce((m, d) => { if (d.kind === "credit") m[d.srcId] = (m[d.srcId] || 0) + docTotal(d); return m; }, {});
 function withCredit(r, c) {
@@ -181,8 +188,17 @@ function withCredit(r, c) {
   if (r.credited && r.invoiced && !r.paid && r.due < 0.05) { r.paid = true; r.due = 0; r.pay = "CREDITED"; }
   return r;
 }
-const allRows = () => { const docs = DOCS.all(), cr = creditMap(docs); return docs.map(localRow).concat(sales.map(cin7Row)).map(r => withCredit(r, cr[r.id])); };
-const rowById = id => { const docs = DOCS.all(), d = docs.find(x => x.id === id), r = d ? localRow(d) : SM[id] ? cin7Row(SM[id]) : null; return r && withCredit(r, creditMap(docs)[r.id]); };
+/* payments imported from a bank / QuickBooks export (js/pay.js) */
+const PAYS = coll("payments");
+const payMap = () => PAYS.all().reduce((m, x) => { m[x.docId] = (m[x.docId] || 0) + x.amount; return m; }, {});
+function withPay(r, paid) {
+  r.payOrig = r.pay; if (!paid || r.kind !== "order" || !r.invoiced || r.paid) return r;
+  r.paidHere = Math.round(paid * 100) / 100; r.due = Math.max(0, Math.round((r.due - r.paidHere) * 100) / 100);
+  if (r.due < 0.05) { r.paid = true; r.due = 0; r.pay = "PAID"; } else r.pay = "PARTIALLY PAID";
+  return r;
+}
+const allRows = () => { const docs = DOCS.all(), cr = creditMap(docs), pm = payMap(); return docs.map(localRow).concat(sales.map(cin7Row)).map(r => withPay(withCredit(r, cr[r.id]), pm[r.id])); };
+const rowById = id => { const docs = DOCS.all(), d = docs.find(x => x.id === id), r = d ? localRow(d) : SM[id] ? cin7Row(SM[id]) : null; return r && withPay(withCredit(r, creditMap(docs)[r.id]), payMap()[r.id]); };
 
 /* ---------- customers ---------- */
 const CPROF = kv("cprof");        /* per-customer profile: type, tier, terms, rep, tags, credit, contacts, addresses, delivery… */
@@ -213,7 +229,7 @@ const CSTATS = {}; const cstats = n => CSTATS[n] ||= custStats(n);
 const resetStats = () => Object.keys(CSTATS).forEach(k => delete CSTATS[k]);
 const custRep = n => CPROF.get(n).rep || cstats(n).rep;
 /* balance = the Cin7 balance, plus invoices raised here, less credit notes raised here against unpaid Cin7 invoices */
-const custDue = n => { const s = cstats(n); const v = ((CM[n] && CM[n].due) || 0) + sum(s.unpaid.filter(r => r.src === "here"), r => r.due) - sum(s.rows.filter(r => r.src === "cin7" && r.credited && /INVOICED/.test(r.inv) && !/NOT/.test(r.inv) && r.pay !== "PAID" && r.pay !== "OVERPAID"), r => Math.min(r.credited, r.total)); return Math.max(0, Math.round(v * 100) / 100); };
+const custDue = n => { const s = cstats(n); const v = ((CM[n] && CM[n].due) || 0) + sum(s.unpaid.filter(r => r.src === "here"), r => r.due) - sum(s.rows.filter(r => r.src === "cin7" && r.credited && /INVOICED/.test(r.inv) && !/NOT/.test(r.inv) && r.payOrig !== "PAID" && r.payOrig !== "OVERPAID"), r => Math.min(r.credited, r.total)) - sum(s.rows.filter(r => r.src === "cin7"), r => r.paidHere || 0); return Math.max(0, Math.round(v * 100) / 100); };
 const lastPrice = (cust, sku) => { const t = cust && cstats(cust).top.find(x => x.sku === sku); if (t && t.price) return t.price; const c = CM[cust]; return c && c.tier === "Retail" ? (PM[sku]?.rt || PM[sku]?.ws || 0) : c && c.tier === "MSP" ? (+PMETA.get(sku).msp || PM[sku]?.ws || 0) : (PM[sku]?.ws || 0); };
 const REPS = [...new Set(sales.map(s => s.rep).filter(Boolean))].sort();
 const isMine = r => r.rep === settings.me;
@@ -231,18 +247,20 @@ function applyStock() {
   const at = (sku, loc, a, h) => { const v = x(sku).locs[loc || settings.defaultWh] ||= [0, 0]; v[0] += a; v[1] += h; };
   DOCS.all().forEach(d => {
     if (d.kind === "order" && d.status !== "Cancelled" && d.status !== "Lost") d.lines.forEach(l => { const q = +l.qty || 0;
+      const wk = Math.max(0, Math.min(NW - 1, Math.floor(dayDiff(WEEK0, d.date) / 7))); (x(l.sku).w ||= Array(NW).fill(0))[wk] += q;
       if (d.status === "Delivered") { x(l.sku).out += q; at(l.sku, d.loc, -q, -q); } else { x(l.sku).res += q; at(l.sku, d.loc, -q, 0); } });
     if (d.kind === "credit" && d.restock) d.lines.forEach(l => { const q = +l.qty || 0; x(l.sku).in += q; at(l.sku, d.loc, q, q); });
   });
   PO.all().forEach(po => po.lines.forEach(l => { const q = +l.qty || 0;
     if (po.status === "Received") { x(l.sku).in += q; at(l.sku, po.loc, q, q); } else if (po.status === "Confirmed") x(l.sku).onOrder += q; else if (po.status === "Shipped") x(l.sku).inTransit += q; }));
   products.forEach(p => {
-    let b = BASE_STOCK.get(p); if (!b) BASE_STOCK.set(p, b = { avail: p.avail || 0, onHand: p.onHand || 0, alloc: p.alloc || 0, onOrder: p.onOrder || 0, inTransit: p.inTransit || 0, locs: p.locs || [] });
+    let b = BASE_STOCK.get(p); if (!b) BASE_STOCK.set(p, b = { w: (p.w || []).slice(), avail: p.avail || 0, onHand: p.onHand || 0, alloc: p.alloc || 0, onOrder: p.onOrder || 0, inTransit: p.inTransit || 0, locs: p.locs || [] });
     const c = m[p.sku] || { res: 0, out: 0, in: 0, onOrder: 0, inTransit: 0, locs: {} };
     p.avail = b.avail + c.in - c.res - c.out; p.onHand = b.onHand + c.in - c.out; p.alloc = b.alloc + c.res; p.onOrder = b.onOrder + c.onOrder; p.inTransit = b.inTransit + c.inTransit;
     const locs = b.locs.map(l => l.slice());
     Object.entries(c.locs).forEach(([name, [a, h]]) => { let l = locs.find(y => y[0] === name); if (!l) locs.push(l = [name, 0, 0]); l[1] += a; l[2] += h; });
-    p.locs = locs; p.incoming = p.onOrder + p.inTransit; p.cover = p.rate > 0 ? Math.max(0, p.avail) / p.rate : (p.avail > 0 ? Infinity : 0); p.status = stockStatus(p);
+    p.locs = locs; p.incoming = p.onOrder + p.inTransit;
+    p.w = b.w.map((v, i) => v + (c.w?.[i] || 0)); p.sold = sum(p.w); p.rate = p.sold / NW; /* orders confirmed here count in depletion too */ p.cover = p.rate > 0 ? Math.max(0, p.avail) / p.rate : (p.avail > 0 ? Infinity : 0); p.status = stockStatus(p);
   });
 }
 applyStock(); STOCK.apply = applyStock;
@@ -259,9 +277,8 @@ const spark = (w, big) => { const m = Math.max(1, ...w); return `<span class="sp
 const coverCell = p => { if (p.status === "Allocation") return `<span class="small muted">allocation</span>`; if (p.rate <= 0) return `<span class="muted">—</span>`; const c = p.cover; const cls = c < settings.targetWeeks / 2 ? "r" : c < settings.targetWeeks ? "a" : "";
   return `<div style="display:flex;gap:8px;align-items:center"><div class="bar ${cls}" style="width:64px"><i style="width:${Math.min(100, c / 26 * 100)}%"></i></div><span class="nw">${c === Infinity ? "∞" : num(c, 1) + " w"}</span></div>`; };
 function docBadge(r) {
-  if (r.src === "here") { const m = { "Credit note": "v", Draft: "", Sent: "b", Accepted: "g", Lost: "r", Expired: "", Converted: "gr", Authorised: "b", "With warehouse": "a", Delivered: "g", Invoiced: "v", Paid: "g", Cancelled: "" }; return badge(r.status, m[r.status] ?? ""); }
-  const s = r.status; const m = { COMPLETED: "g", "INVOICE COMPLETED": "g", "SO COMPLETED": "g", BACKORDERED: "r", "QUOTE IN PROGRESS": "b", "QUOTE COMPLETED": "gr", DRAFT: "", VOIDED: "" };
-  return badge(s.toLowerCase(), m[s] ?? (/AUTHORISED|ORDER|PICK|PACK|SHIP/.test(s) ? "a" : ""));
+  const s = orderStage(r), cls = { Unconfirmed: "b", Confirmed: "a", "With warehouse": "a", "Partly delivered": "a", Delivered: "g", "Credit note": "v", Lost: "r", Cancelled: "" };
+  return badge(s + (s === "Unconfirmed" && r.status === "Sent" ? " · sent" : ""), cls[s]);
 }
 const fulBadge = f => f ? badge(f.toLowerCase(), f === "FULFILLED" ? "g" : f === "NOT AVAILABLE" ? "r" : "a") : "";
 const payBadge = r => r.kind === "credit" ? badge("credit note", "v") : !r.invoiced ? (r.kind === "order" ? badge("not invoiced", "") : "") : r.pay === "CREDITED" ? badge("credited", "v") : r.paid ? badge("paid", "g") : badge(r.pay === "PARTIALLY PAID" ? "part paid" : "unpaid", "r");
@@ -299,7 +316,7 @@ function showMail(subject, to, body) {
   modal(esc(subject), `<div class="form" style="grid-template-columns:1fr"><label>To<input id="mailTo" value="${esc(to || "")}"></label><label>Subject<input id="mailSubj" value="${esc(subject)}"></label><label>Message<textarea id="mailBody" rows="14">${esc(body)}</textarea></label></div>`,
     `<button class="btn" data-act="mailCopy">Copy text</button><button class="btn" data-act="mailPrint">Print</button><button class="btn pri" data-act="mailGo">Open in email app</button>`, true);
 }
-const skuFromInput = v => { v = String(v || "").trim(); const s = v.split(" — ")[0].trim(); if (PM[s]) return s; const n = norm(v); const p = products.find(p => norm(p.name) === n) || products.find(p => p.key.includes(" " + n)); return p ? p.sku : ""; };
+const skuFromInput = v => { v = String(v || "").trim(); const s = v.split(" — ")[0].trim(); if (PM[s]) return s; const x = resolvePick("wine", v); return x ? x.split(" — ")[0] : ""; };
 
 /* ---------- printable documents (Galiena layout, as in Cin7 PDFs) ---------- */
 function docHTML(o) {

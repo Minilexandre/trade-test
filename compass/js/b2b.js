@@ -17,13 +17,23 @@ const B2BX = { push() { }, statuses() { }, refresh() { }, poll() { }, reset() { 
 /* ---------- Supabase session (admin account of the portal; the password is never stored) ---------- */
 const sbH = (t, x) => Object.assign({ apikey: SB.key, Authorization: "Bearer " + (t || SB.key), "Content-Type": "application/json" }, x || {});
 const b2bOn = () => !!(settings.sbSession && settings.sbSession.refresh_token);
+/* the refresh token changes at each renewal: one renewal at a time, take the newer session another tab saved,
+   and drop it only when the server really refuses it (never on a network or server error) */
+let sbRenewing = null;
+const sbStored = () => store.get("settings", {}).sbSession;
+async function sbRenew(s) {
+  const r = await fetch(SB.url + "/auth/v1/token?grant_type=refresh_token", { method: "POST", headers: sbH(), body: JSON.stringify({ refresh_token: s.refresh_token }) });
+  if (!r.ok) {
+    const other = sbStored(); if (other && other.refresh_token !== s.refresh_token) { settings.sbSession = other; return other; }
+    if ([400, 401, 403].includes(r.status)) { settings.sbSession = null; throw new Error("Session expired: sign in again"); }
+    throw new Error("Portal unreachable (HTTP " + r.status + ")");
+  }
+  const j = await r.json(), n = { access_token: j.access_token, refresh_token: j.refresh_token, exp: Date.now() + j.expires_in * 1000, email: s.email }; settings.sbSession = n; return n;
+}
 async function sbToken() {
   let s = settings.sbSession; if (!s) throw new Error("Not connected to the B2B portal");
-  if (s.exp < Date.now() + 60000) {
-    const r = await fetch(SB.url + "/auth/v1/token?grant_type=refresh_token", { method: "POST", headers: sbH(), body: JSON.stringify({ refresh_token: s.refresh_token }) });
-    if (!r.ok) { settings.sbSession = null; throw new Error("Session expired: sign in again"); }
-    const j = await r.json(); s = { access_token: j.access_token, refresh_token: j.refresh_token, exp: Date.now() + j.expires_in * 1000, email: s.email }; settings.sbSession = s;
-  }
+  const other = sbStored(); if (other && other.exp > s.exp) settings.sbSession = s = other;
+  if (s.exp < Date.now() + 60000) s = await (sbRenewing ||= sbRenew(s).finally(() => sbRenewing = null));
   return s.access_token;
 }
 async function sb(path, opt = {}) {
@@ -34,6 +44,9 @@ async function sb(path, opt = {}) {
 }
 
 /* ---------- catalogue: Compass product -> portal row ---------- */
+/* one photo per wine, wherever it is shown: the wine page field, else the one already on the portal */
+const wineImg = sku => { const m = PMETA.get(sku); return m.image ?? m.img ?? (B2BS.cat || []).find(r => r.sku === sku)?.image_url ?? ""; };
+const adoptPortalPhotos = () => (B2BS.cat || []).forEach(r => { const m = PMETA.get(r.sku); if (r.image_url && PM[r.sku] && m.image == null && m.img == null) PMETA.set(r.sku, { image: r.image_url, img: r.image_url }); });
 const b2bVis = p => { const m = PMETA.get(p.sku); return m.b2b != null ? !!m.b2b : B2B0.has(p.sku); };
 const isUp = w => /[A-ZÀ-Ý]/.test(w) && w === w.toUpperCase();
 const titleCase = s => s.toLowerCase().replace(/(^|[\s\-'.])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
@@ -53,7 +66,7 @@ const sOrNull = v => { const s = v == null ? "" : String(v).trim(); return s || 
 const cleanScores = a => (Array.isArray(a) ? a : []).map(s => ({ critic: String(s && s.critic || "").trim(), score: String(s && s.score || "").trim() })).filter(s => s.critic || s.score);
 function incomingEta(sku) { /* earliest ETA of a shipment carrying an open PO with this wine */
   const open = new Set(PO.all().filter(po => po.status !== "Received" && po.lines.some(l => l.sku === sku)).map(po => po.id));
-  return SHIP.all().filter(s => s.eta && !["Arrived", "Cleared", "Delivered"].includes(s.status) && (s.pos || []).some(id => open.has(id))).map(s => s.eta).sort()[0] || null;
+  return SHIP.all().filter(s => s.eta && s.status !== "Delivered" && (s.pos || []).some(id => open.has(id))).map(s => s.eta).sort()[0] || null;
 }
 const b2bProducer = p => b2bNames(p)[0];
 function b2bRow(p) { /* one row of payload.products — keys exactly as in the contract; no cost */
@@ -143,7 +156,7 @@ async function b2bRefresh(quiet) {
     one("orders", "/rest/v1/orders?select=*&order=created_at.desc&or=(slot.is.null,slot.neq.history)", null),
     one("samples", "/rest/v1/samples?select=*&order=created_at.desc", null),
     one("accounts", "/rest/v1/accounts?select=*&order=company", null),
-    (async () => { try { B2BS.cat = await sb("/rest/v1/rpc/b2b_catalogue", { method: "POST", body: "{}" }); return true; }
+    (async () => { try { B2BS.cat = await sb("/rest/v1/rpc/b2b_catalogue", { method: "POST", body: "{}" }); adoptPortalPhotos(); return true; }
       catch (e) { try { B2BS.cat = await sb("/rest/v1/products?select=sku,stock,price,stock_simulated"); } catch (e2) { B2BS.err = (B2BS.err ? B2BS.err + " · " : "") + "catalogue: " + e2.message; } return false; } })()]);
   B2BS.migrated = m[3] && B2BS.orders && (!B2BS.orders.length || "status" in B2BS.orders[0]);
   B2BS.at = Date.now(); B2BS.busy = ""; rerender();
@@ -166,7 +179,7 @@ async function b2bPushStatuses(quiet) {
 function b2bNewCustomer(name, a) {
   NEWC.upsert({ id: name, name, addr: "", due: 0, hold: 0, last: "" });
   CPROF.set(name, { type: guessType(name), terms: "30 days", tier: a && (a.tier === "Retail" || a.tier === "MSP") ? a.tier : "Wholesale", rep: settings.me, contacts: a ? [{ name: a.contact_name || name, email: a.email, role: "Main contact" }] : [] });
-  const c = buildCustomer({ name, addr: "", isNew: true }); customers.push(c); CM[name] = c; datalists();
+  const c = buildCustomer({ name, addr: "", isNew: true }); customers.push(c); CM[name] = c;
 }
 /* an account is never re-linked; a guessed customer name is left for a person to confirm (its invoices would go to that account) */
 const linkable = a => !!(a && a.role === "client" && !a.core_customer && B2BS.migrated);
@@ -227,7 +240,7 @@ async function compassPublish(why = "manual", partial) {
   if (!partial && why === "change" && last && last.hash === h && SYNC.ok) { SYNC.pending = false; syncShow(); return; } /* nothing the portal sees has changed */
   /* safety: an automatic full sync never withdraws most of the catalogue — that needs the Publish now button */
   if (!partial && why !== "manual" && (!pl.products.length || (last && last.n >= 10 && pl.products.length < last.n / 2))) {
-    SYNC.ok = false; SYNC.pending = false; SYNC.err = `Auto-sync paused: ${plural(pl.products.length, "wine")} visible (${last ? last.n : 0} last time). Check the B2B catalogue, then Publish now.`; syncShow(); return; }
+    SYNC.ok = false; SYNC.pending = false; SYNC.err = `Auto-sync paused: ${plural(pl.products.length, "wine")} visible (${last ? last.n : 0} last time). Check the B2B catalogue, then Publish now (B2B portal → Connection).`; syncShow(); return; }
   SYNC.busy = true; SYNC.pending = false; syncShow();
   try { const r = await sb("/rest/v1/rpc/compass_publish", { method: "POST", body: JSON.stringify({ payload: pl }) });
     if (!partial) store.set("b2b_pub", { at: new Date().toISOString(), n: pl.products.length, np: pl.producers.length, by: settings.me, hash: h, res: r || null });
@@ -306,7 +319,7 @@ V.b2b = () => {
   const vis = products.filter(b2bVis), changed = on && B2BS.cat ? b2bCandidates().filter(p => b2bDiff(p, RC[p.sku]).length).length : null;
   const head = ph("B2B portal", on ? `Connected as <b>${esc(settings.sbSession.email || "")}</b>${B2BS.at ? " · read " + new Date(B2BS.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : ""}${B2BS.busy ? " · " + esc(B2BS.busy) : ""}`
       : "Not connected: sign in with your portal admin account.",
-    on ? `<button class="btn" data-act="b2bRefresh">↻ Refresh</button><button class="btn pri" data-act="b2bPublishAll" ${SYNC.busy ? "disabled" : ""}>Publish now${changed ? ` (${num(changed)})` : ""}</button>` : "", "Galiena Trade");
+    on ? `<button class="btn" data-act="b2bRefresh">↻ Refresh</button>` : "", "Galiena Trade");
   const warn = (B2BS.err ? `<div class="notice">${esc(B2BS.err)}</div>` : "") + (on && B2BS.migrated === false ? `<div class="notice">The portal database is not migrated yet (sync/001_core_sync.sql, 002_compass.sql). Orders can be read; publishing, statuses and photos wait for the migration.</div>` : "")
     + (on ? `<div class="syncbar ${syncText()[0]}"><i></i><span>${esc(syncText()[1])}</span><span class="small muted">Auto-sync: 5 s after a change, at startup and every 5 minutes · orders checked every minute${SYNC.polled ? " (last " + ago(new Date(SYNC.polled).toISOString()) + ")" : ""}</span></div>` : "");
   const kp = `<div class="grid g4 mb">${kpi("To import", num(pend), "orders and samples from the portal", "", pend ? "dark" : "")}${kpi("On the portal", num(vis.length), "wines ticked visible")}
@@ -317,7 +330,7 @@ V.b2b = () => {
   if (u.tab === "connect") body = `<div class="grid g2"><div class="card"><h3>Portal admin account</h3>${on ? `<p>Signed in as <b>${esc(settings.sbSession.email || "")}</b>. The session renews itself; the password is not kept.</p><button class="btn" data-act="b2bLogout">Sign out</button>`
     : `<div class="form" style="grid-template-columns:1fr"><label>Email<input id="b2bEmail" type="email" value="${esc(settings.sbEmail || "")}" autocomplete="username"></label><label>Password<input id="b2bPw" type="password" autocomplete="current-password"></label></div>
        <button class="btn pri" style="margin-top:10px" data-act="b2bLogin">Sign in</button><p class="small muted">The same account you use as admin on the portal. Only the session is stored in this browser.</p>`}</div>
-    <div class="card"><h3>How the sync works</h3><dl class="kv"><dt>Compass → portal</dt><dd>Wines ticked visible with their wine page (cuvée, appellation, grape, notes, scores, photo), available and incoming stock, Wholesale / MSP / Retail prices, and the <a href="#/producers">producer pages</a>. Cost is never sent. Each client sees only their tier's price.</dd>
+    <div class="card"><h3>How the sync works</h3><dl class="kv"><dt>Compass → portal</dt><dd>Wines ticked visible with their wine page (cuvée, appellation, grape, notes, scores, photo), available and incoming stock, Wholesale / MSP / Retail prices, and the <a href="#/domains">producer pages</a>. Cost is never sent. Each client sees only their tier's price.</dd>
       <dt>Automatic</dt><dd>While you are signed in, Compass publishes 5 s after any change, when it opens and every 5 minutes. A full sync withdraws from the portal what is no longer ticked.</dd>
       <dt>Portal → Compass</dt><dd>Orders and samples are checked every minute and become GSO orders (source B2B) on the account’s client, by themselves. Portal stock goes down accordingly; the order message flags any price or stock to check.</dd>
       <dt>Offers & picks</dt><dd>Allocations, pre-orders and Alex’s Pick are sent the same way; answers are checked every minute and an accepted one becomes a GSO order on the client.</dd><dt>Compass → client</dt><dd>The order status (Confirmed, Dispatched, Delivered, Cancelled) and the GSO number are shown to the client on the portal.</dd><dt>Cin7</dt><dd>Never touched.</dd></dl></div>
@@ -325,7 +338,7 @@ V.b2b = () => {
       return `<dl class="kv"><dt>Next payload</dt><dd>${plural(pl.products.length, "wine")} · ${plural(pl.producers.length, "producer")} · ${errs.length ? badge(plural(errs.length, "problem"), "r") : badge("valid", "g")}</dd>
         <dt>Last sync</dt><dd>${pub && pub.at ? `${fmtD(pub.at)} ${new Date(pub.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} · ${plural(pub.n, "wine")} · ${plural(pub.np || 0, "producer")}${pub.res && pub.res.removed ? ` · ${pub.res.removed} removed` : ""}` : "never"}</dd></dl>
         ${errs.length ? `<div class="notice">${errs.slice(0, 5).map(esc).join("<br>")}${errs.length > 5 ? "<br>…" : ""}</div>` : ""}
-        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">${on ? `<button class="btn pri" data-act="b2bPublishAll">Publish now</button>` : ""}<button class="btn" data-act="b2bPayload">Download payload (JSON)</button></div>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">${on ? `<button class="btn sm" data-act="b2bPublishAll">Publish now</button>` : ""}<button class="btn" data-act="b2bPayload">Download payload (JSON)</button></div>
         <p class="small muted" style="margin-bottom:0">The payload is what <code>compass_publish</code> receives.</p>`; })()}</div></div>`;
   if (u.tab === "orders") {
     const rows = (B2BS.orders || []).map(o => ({ kind: "order", id: o.id, date: o.created_at, who: o.account, email: o.account_email, n: sum(o.lines || [], l => +l.qty), total: +o.total || 0, st: o.status || "received", note: [o.slot, o.note].filter(Boolean).join(" · "), doc: b2bDocOf("order", o.id) }))
@@ -344,7 +357,7 @@ V.b2b = () => {
       <input class="grow" style="min-width:220px" placeholder="Search wine, domain, SKU…" data-in="uiSet" data-v="b2b" data-key="q" value="${esc(u.q)}"></div>
       ${table("b2bc", [
         { k: "vis", l: "B2B", s: p => b2bVis(p) ? 1 : 0, f: p => `<span class="chk ${b2bVis(p) ? "on" : ""}" data-act="b2bVis" data-sku="${esc(p.sku)}" title="Visible on the portal">${b2bVis(p) ? "✓" : ""}</span>` },
-        { k: "img", l: "Photo", sort: false, f: p => { const m = PMETA.get(p.sku), r = RC[p.sku], src = m.img || (r && r.image_url) || "";
+        { k: "img", l: "Photo", sort: false, f: p => { const src = wineImg(p.sku);
           return `<label class="btn sm" title="Upload a bottle photo">${src ? `<img src="${esc(src)}" alt="" style="height:26px;width:20px;object-fit:cover;vertical-align:middle">` : "⇪"}<input type="file" accept="image/*" data-in="b2bPhoto" data-sku="${esc(p.sku)}" style="display:none"></label>`; } },
         { k: "name", l: "Wine", f: p => { const [pr, cv] = b2bNames(p); return `${plink(p.sku)}<div class="small muted">${esc(pr)} · ${esc(cv)} · ${esc(b2bRegion(p)[0])}</div>`; } },
         { k: "avail", l: "Avail.", n: 1, f: p => num(p.avail) }, { k: "ws", l: "Wholesale", n: 1, f: p => p.ws ? money(p.ws, 2) : `<span class="badge r">no price</span>` },
@@ -359,7 +372,7 @@ V.b2b = () => {
     body = !on ? `<div class="card empty">Connect to the portal to see its accounts.</div>` : `<div class="card">${table("b2ba", [
       { k: "company", l: "Portal account", f: a => `${esc(a.company)}<div class="small muted">${esc(a.email)}${a.active === false ? " · inactive" : ""}</div>` }, { k: "tier", l: "Portal tier" },
       { k: "delivery", l: "Delivery details", sort: false, f: a => (typeof profileList === "function" && profileList(profileOf(a.email))) || `<span class="muted small">not filled in</span>` },
-      { k: "core", l: "Compass customer", sort: false, f: a => { const g = a.core_customer || b2bCust(a.email, a.company); return `<input list="custList" style="min-width:180px;max-width:220px" value="${esc(g)}" data-in="b2bLink" data-email="${esc(a.email)}" placeholder="Pick a customer">${a.core_customer ? "" : g ? ` <span class="small muted">suggested</span>` : ""}`; } },
+      { k: "core", l: "Compass customer", sort: false, f: a => { const g = a.core_customer || b2bCust(a.email, a.company); return `<input data-pick="cust" autocomplete="off" style="min-width:180px;max-width:220px" value="${esc(g)}" data-in="b2bLink" data-email="${esc(a.email)}" placeholder="Pick a customer">${a.core_customer ? "" : g ? ` <span class="small muted">suggested</span>` : ""}`; } },
       { k: "ctier", l: "Compass tier", sort: false, f: a => { const c = CM[a.core_customer]; return c ? (c.tier === a.tier ? esc(c.tier) : badge(c.tier + " ≠ portal", "a")) : "—"; } },
       { k: "hist", l: "Wines bought", n: 1, sort: false, f: a => a.core_customer && CM[a.core_customer] ? num(cstats(a.core_customer).top.length) : "—" }], acc, { sort: "company", dir: 1, all: 1, empty: B2BS.busy ? "Loading…" : "No client account." })}
       <div style="display:flex;gap:8px;margin-top:10px;align-items:center"><button class="btn pri" data-act="b2bHist">Publish purchase history</button><span class="small muted">Sends each linked customer's Cin7 + Compass purchases (wine, bottles, last price, last date) so the portal can show “Your wines” and reorders.</span></div></div>`;
@@ -399,7 +412,7 @@ Object.assign(ACT, {
     const guess = kind === "sample" ? (o.client_name ? b2bCust(o.client_email, o.client_name) : "") : b2bCust(o.account_email, o.account);
     const lines = (o.lines || []).map(l => { const p = PM[l.sku], cp = guess ? lastPrice(guess, l.sku) : (p && p.ws) || 0;
       return `<tr><td>${p ? plink(l.sku) : `${esc(l.sku)} ${badge("unknown SKU", "r")}`}</td><td class="n">${num(l.qty)}</td><td class="n">${kind === "sample" ? "sample" : money(l.price, 2)}</td><td class="n">${kind === "sample" ? "" : +l.price !== +cp ? badge("Compass " + money(cp, 2), "a") : ""}</td><td class="n">${p ? (p.avail < l.qty ? badge(num(p.avail) + " avail.", "r") : num(p.avail)) : "—"}</td></tr>`; }).join("");
-    modal(`Import ${kind === "sample" ? "sample" : "portal order"} #${esc(o.id)}`, `<div class="form" style="grid-template-columns:1fr"><label>Compass customer<input id="b2bCust" list="custList" value="${esc(guess)}" placeholder="Pick the customer"></label></div>
+    modal(`Import ${kind === "sample" ? "sample" : "portal order"} #${esc(o.id)}`, `<div class="form" style="grid-template-columns:1fr"><label>Compass customer<input id="b2bCust" data-pick="cust" autocomplete="off" value="${esc(guess)}" placeholder="Pick the customer"></label></div>
       <p class="small muted">${esc(kind === "sample" ? (o.client_name || "No client") + " · " + (o.admin_email || "") : o.account + " · " + (o.account_email || "") + (o.slot ? " · " + o.slot : ""))}${o.note ? "<br>Note: " + esc(o.note) : ""}</p>
       ${typeof profileList === "function" ? profileList(profileOf(kind === "sample" ? o.client_email : o.account_email)) : ""}
       <table class="t"><thead><tr><th>Wine</th><th class="n">Qty</th><th class="n">Portal price</th><th class="n"></th><th class="n">Avail.</th></tr></thead><tbody>${lines}</tbody></table>
@@ -418,7 +431,7 @@ NAV.splice(NAV.findIndex(n => n[0] === "customers") + 1, 0, ["b2b", "⇄", "B2B 
 { const up0 = DOCS.upsert.bind(DOCS); let t2; DOCS.upsert = x => { const r = up0(x); if (x && x.b2b && b2bOn() && B2BS.migrated) { clearTimeout(t2); t2 = setTimeout(() => b2bPushStatuses(true), 800); } return r; }; }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && b2bOn() && Date.now() - B2BS.at > 120000) b2bRefresh(true); });
 /* auto-sync: any change to wines, wine pages, producer pages, allocations or B2B ticks → publish 5 s later */
-{ const set0 = store.set; const WATCH = new Set(["pmeta", "producers", "newproducts", "alloc", "docs", "offers", "picks", "pos", "shipments", "cprof"]); store.set = (k, v) => { set0.call(store, k, v); if (WATCH.has(k)) compassSchedule(); }; }
+{ const set0 = store.set; const WATCH = new Set(["payments", "pmeta", "producers", "newproducts", "alloc", "docs", "offers", "picks", "pos", "shipments", "cprof"]); store.set = (k, v) => { set0.call(store, k, v); if (WATCH.has(k)) compassSchedule(); }; }
 if (b2bOn()) { setTimeout(() => b2bRefresh(true), 400); setTimeout(() => compassPublish("start"), 2500); }
 setInterval(() => compassPublish("timer"), 5 * 60 * 1000);
 setInterval(b2bPollOrders, 60 * 1000);

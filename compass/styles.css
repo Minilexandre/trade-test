@@ -327,3 +327,23 @@ label .badge{margin-left:4px;vertical-align:1px}
 .savestate.ok{color:var(--ok)}.savestate.run{color:var(--amber)}.savestate.err{color:var(--red);border-color:var(--red);max-width:calc(100vw - 24px);flex-wrap:wrap}
 .savestate button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:3px 8px;cursor:pointer}
 @media(max-width:760px){#page div[style*="display:flex"]{flex-wrap:wrap}}
+
+/* suggestion list (js/pick.js) */
+.pick{position:fixed;z-index:300;overflow:auto;background:#fff;border:1px solid #d8d8d2;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.16);font-size:13px}
+.pick div{padding:7px 10px;cursor:pointer}
+.pick div.cur,.pick div:hover{background:#eef3f0}
+.pick small{color:#777;margin-left:6px}
+.pick .add{border-top:1px solid #eee;font-weight:600}
+.pick .more{color:#888;cursor:default}
+
+/* list filters (js/list.js) */
+.flt{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 10px;margin:0 0 12px}
+.flt label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#777;min-width:0}
+.flt input,.flt select{font:13px inherit;padding:6px 8px;border:1px solid #d8d8d2;border-radius:7px;background:#fff;min-width:0;width:100%}
+.flt .rg{display:flex;gap:4px}
+/* A4 preview */
+.docwrap{padding:16px}
+.docwrap .doc{min-height:1123px;box-sizing:border-box;margin:0 auto}
+@media print{@page{size:A4}}
+.grid>*{min-width:0}
+.docwrap .doc{max-width:none;overflow:visible}

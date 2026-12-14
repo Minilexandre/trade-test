@@ -57,7 +57,7 @@ function portalTab(name) {
   if (!b2bOn()) return `<div class="card empty">Sign in to the B2B portal to see what this client does there (<a href="#/b2b">B2B portal → Connection</a>).</div>`;
   if (!B2BS.accounts) { if (!B2BS.busy) setTimeout(() => b2bRefresh(true), 0); return `<div class="card empty">Reading the portal…</div>`; }
   const d = portalData(name);
-  if (!d.acc.length) return `<div class="card empty">No portal account for this customer. An account is created on the portal; link it in <a href="#/b2b">B2B portal → Accounts</a>.</div>`;
+  if (!d.acc.length) return `<div class="card empty">No portal account for this customer. <div style="margin-top:10px"><button class="btn sm pri" data-act="b2bInvite" data-c="${esc(name)}">Create B2B access</button></div></div>`;
   const row = (main, side) => `<div class="list-row"><div class="grow">${main}</div><div style="text-align:right">${side}</div></div>`;
   const st = s => badge((B2B_ST[s] || [s])[0], (B2B_ST[s] || [0, ""])[1]);
   const wine = sku => PM[sku] ? plink(sku) : esc(sku);
@@ -85,7 +85,7 @@ Object.assign(ACT, {
     if (!acc.length) { toast("This customer has no active portal account"); return; }
     modal("Offer to " + esc(name), `<div class="form">
       <label class="full">Portal account<select id="cpAcc">${acc.map(a => `<option value="${esc(a.email)}">${esc(a.company || a.email)} · ${esc(a.email)}</option>`).join("")}</select></label>
-      <label class="full">Wine<input id="cpWine" list="prodList" placeholder="Search a wine or SKU"></label>
+      <label class="full">Wine<input id="cpWine" data-pick="wine" autocomplete="off" placeholder="Search a wine or SKU"></label>
       <label>Bottles<input id="cpQty" type="number" min="1" step="1"></label><label>Price a bottle (empty = their tier)<input id="cpPrice" type="number" min="0" step="0.01"></label>
       <label>Reply by<input id="cpCloses" type="date" value="${addDays(realToday(), 14)}"></label><label>Note<input id="cpNote"></label></div>`,
       `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="cpOfferSave">Send offer</button>`);
@@ -136,3 +136,28 @@ ACT.onlineSend = () => onlineSend();
   const last = store.get("online_sent", null);
   return html + `<div class="card"><h3>Online version</h3><p class="small muted">Copies this Compass to the portal database so it can be used from any device, admin accounts only.${last ? ` Last sent ${fmtD(last.at)}.` : ""}</p><button class="btn" data-act="onlineSend">Send my Compass to the online version</button></div>`; }; }
 if (cur.view === "customer" || cur.view === "b2b") rerender();
+
+/* portal access for one customer: the portal function creates the account and returns the link to pass on */
+function inviteContact(name) { const cs = CPROF.get(name).contacts || []; return cs.find(c => c.email) || cs[0] || {}; }
+Object.assign(ACT, {
+  b2bInvite(el) { const name = el.dataset.c, c = CM[name]; if (!c) return;
+    if (!b2bOn()) { modal("Create B2B access", `<p>Sign in to the portal once (B2B portal → Connection), then this button creates the access.</p>`, `<button class="btn" data-act="closeModal">Close</button><a class="btn pri" href="#/b2b">Open Connection</a>`); return; }
+    const tier = ["Retail", "MSP"].includes(c.tier) ? c.tier : "Wholesale";
+    modal("Create B2B access — " + esc(name), `<div class="form"><label class="full">E-mail<input id="ivE" type="email" value="${esc(inviteContact(name).email || "")}" placeholder="buyer@…"></label>
+      <label>Company shown on the portal<input id="ivC" value="${esc(name)}"></label><label>Price tier<select id="ivT">${["Wholesale", "MSP", "Retail"].map(t => `<option ${t === tier ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>`,
+      `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="b2bInviteGo" data-c="${esc(name)}">Create access</button>`); },
+  async b2bInviteGo(el) { const customer = el.dataset.c, email = $("#ivE").value.trim().toLowerCase(), company = $("#ivC").value.trim(), tier = $("#ivT").value;
+    if (!/^\S+@\S+\.\S+$/.test(email)) { toast("Enter a valid e-mail"); return; }
+    el.disabled = true;
+    try {
+      const res = await sb("/functions/v1/client-invite", { method: "POST", body: JSON.stringify({ email, company, customer, tier }) });
+      if (!res || !res.link) throw new Error("no link returned");
+      B2BS.at = 0; b2bRefresh(true);
+      const phone = String(inviteContact(customer).phone || "").replace(/\D/g, ""), wa = phone.length === 8 ? "65" + phone : phone;
+      const msg = `Hello, here is your access to the Galiena trade portal: ${res.link}`;
+      modal("Access ready", `<p class="small muted" style="margin-top:0">For ${esc(email)} · ${esc(tier)} prices. Send this link to the client.</p><div class="form" style="grid-template-columns:1fr"><label>Link<input id="ivL" readonly value="${esc(res.link)}"></label></div>`,
+        `<button class="btn" data-act="closeModal">Close</button><button class="btn" data-act="b2bInviteCopy">Copy link</button><a class="btn" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}">WhatsApp</a><a class="btn pri" href="mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Galiena trade access")}&body=${encodeURIComponent(msg)}">E-mail</a>`, true);
+    } catch (e) { el.disabled = false; toast("Access not created: " + (e.status === 404 ? "the portal function client-invite is not installed yet" : e.message)); }
+  },
+  b2bInviteCopy() { copyText($("#ivL").value); },
+});

@@ -54,6 +54,7 @@ function whSendModal(ids) {
 
 /* ---------- ACCOUNTING · QBO ---------- */
 V.accounting = () => {
+  setTimeout(() => { const a = $("#page .ph .act"); if (a && !a.querySelector(".payimp")) a.insertAdjacentHTML("afterbegin", `<a class="btn gold payimp" href="#/payimport">⇪ Import payments</a>`); }, 0);
   const u = ui("acct", { tab: "inv", f: "unpaid", rep: settings.role === "sales" ? settings.me : "" });
   let rows0 = allRows().filter(r => r.kind === "order" && !r.void); if (u.rep) rows0 = rows0.filter(r => r.rep === u.rep);
   const inv = rows0.filter(r => r.invoiced), unpaid = inv.filter(r => !r.paid), notInv = rows0.filter(r => !r.invoiced && (r.ful === "FULFILLED" || r.src === "here"));
@@ -117,7 +118,7 @@ V.course = id => {
     <div class="card"><div class="twrap"><table class="t dense"><thead><tr><th>Session</th><th>#</th><th>WSET requirement</th><th>Wine</th><th>Source</th><th>Status</th><th class="n">Galiena stock</th><th></th></tr></thead><tbody>
     ${ws.map(x => { const p = PM[x.sku]; return `<tr><td><input class="inp" style="width:56px" value="${esc(x.session)}" data-in="wineField" data-id="${x.id}" data-f="session"></td><td><input class="inp" style="width:50px" value="${esc(x.n)}" data-in="wineField" data-id="${x.id}" data-f="n"></td>
       <td class="small"><textarea class="inp" rows="2" style="width:250px" data-in="wineField" data-id="${x.id}" data-f="req">${esc(x.req)}</textarea></td>
-      <td style="min-width:250px"><input class="inp" style="width:100%" list="prodList" value="${esc(x.sku ? x.sku + " — " + (p?.name || x.name) : x.name || "")}" data-in="wineSku" data-id="${x.id}"></td>
+      <td style="min-width:250px"><input class="inp" style="width:100%" data-pick="wine" autocomplete="off" value="${esc(x.sku ? x.sku + " — " + (p?.name || x.name) : x.name || "")}" data-in="wineSku" data-id="${x.id}"></td>
       <td><select class="inp" data-in="wineField" data-id="${x.id}" data-f="source">${SRC.concat(x.source && !SRC.includes(x.source) ? [x.source] : []).map(s => `<option ${x.source === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></td>
       <td><select class="inp" data-in="wineField" data-id="${x.id}" data-f="status">${ST.concat(x.status && !ST.map(norm).includes(norm(x.status)) ? [x.status] : []).map(s => `<option ${norm(x.status) === norm(s) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></td>
       <td class="n">${p ? `<span class="${p.avail < 2 ? "red b" : ""}">${num(p.avail)}</span>` : ""}</td><td><button class="btn sm danger" data-act="wineDel" data-id="${x.id}">✕</button></td></tr>`; }).join("") || `<tr><td colspan="8" class="empty">No tasting wine yet.</td></tr>`}</tbody></table></div></div>`; }
@@ -178,11 +179,14 @@ Object.assign(ACT, {
   whSelNone() { ui("wh").sel = {}; rerender(); },
   whSend() { const s = ui("wh").sel; whSendModal(Object.keys(s).filter(k => s[k])); },
   whConfirm(el) { const ids = el.dataset.ids.split(","); const wh = $("#whLoc").value, deliver = $("#whDate").value, note = $("#whNote").value; const pl = pickList(ids, wh, deliver, note);
-    const id = "B" + String(seq("batch")).padStart(4, "0"); BATCH.upsert({ id, date: ASOF, deliver, wh, note, sos: ids, status: "Sent", by: settings.me });
+    const today1 = BATCH.all().find(b => b.date === ASOF && b.wh === wh && b.status === "Sent"); /* one batch a day: later orders join it */
+    const id = today1 ? today1.id : "B" + String(seq("batch")).padStart(4, "0"); const sos = today1 ? [...new Set(today1.sos.concat(ids))] : ids;
+    BATCH.upsert({ id, date: ASOF, deliver, wh, note: note || today1?.note || "", sos, status: "Sent", by: settings.me });
+    if (today1) pl.txt = pickList(sos, wh, deliver, note || today1.note).txt;
     ids.forEach(x => { DISP.set(x, { state: "Sent", batch: id }); const d = DOCS.get(x); if (d) { d.status = "With warehouse"; logDoc(d, `Sent to warehouse (${id}, ${wh})`); DOCS.upsert(d); } });
     if (ui("wh").sel) ui("wh").sel = {}; resetStats();
     if (el.dataset.how === "mail") mailto(settings.whEmail, `Pick list ${id} — ${plural(ids.length, "order")} — ${fmtD(deliver)}`, pl.txt); else if (el.dataset.how === "print") printText(pl.txt, "Pick list " + id); else copyText(pl.txt);
-    closeModal(); toast(`Batch ${id} sent`); rerender(); },
+    closeModal(); toast(today1 ? `Added to today's batch ${id} — send the updated pick list` : `Batch ${id} sent`); rerender(); },
   batchSet(el) { const b = BATCH.get(el.dataset.id); b.status = el.dataset.s; BATCH.upsert(b);
     b.sos.forEach(x => { DISP.set(x, { state: el.dataset.s }); const d = DOCS.get(x); if (d && el.dataset.s === "Delivered") { d.status = "Delivered"; logDoc(d, "Delivered"); DOCS.upsert(d); } }); resetStats(); rerender(); },
   batchView(el) { const b = BATCH.get(el.dataset.id); showMail(`Pick list ${b.id}`, settings.whEmail, pickList(b.sos, b.wh, b.deliver, b.note).txt); },

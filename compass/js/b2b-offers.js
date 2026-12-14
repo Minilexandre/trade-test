@@ -397,7 +397,7 @@ function offerSku(o) {
   const sku = o.sku || "PRE-" + slugId(`${o.producer || ""} ${o.name} ${o.vintage || ""} ${o.size_cl || 75}`).toUpperCase();
   if (!PM[sku]) {
     addProduct({ sku, name: full, brand: o.producer || "", cat: "", region: "", vint: o.vintage || "NV", size: o.size_cl || 75, colour: "", ws: +o.price || 0, rt: +o.price || 0, cost: 0, created: today(), by: settings.me });
-    datalists();
+   
   }
   const same = rowsGet("offers").filter(x => x.id === o.id || (x.kind === "preorder" && x.name === o.name && x.producer === o.producer && x.vintage === o.vintage && x.size_cl === o.size_cl && !x.sku));
   saveRows("offers", same.map(x => Object.assign(x, { sku }))); o.sku = sku;
@@ -491,7 +491,7 @@ function vSplit() {
   const L = SPLIT.list, p = PM[SPLIT.sku];
   const given = L ? sum(L, x => x.qty) : 0;
   return `<div class="card"><h3>Without Excel: split a wine between its buyers</h3>
-    <div class="form" style="${FIT}">${fld("Wine", `<input id="spWine" list="prodList" value="${esc(p ? p.sku + " — " + p.name : "")}" placeholder="Search a wine">`)}${fld("Bottles to share", `<input id="spTotal" type="number" min="1" value="${esc(SPLIT.total)}">`)}
+    <div class="form" style="${FIT}">${fld("Wine", `<input id="spWine" data-pick="wine" autocomplete="off" value="${esc(p ? p.sku + " — " + p.name : "")}" placeholder="Search a wine">`)}${fld("Bottles to share", `<input id="spTotal" type="number" min="1" value="${esc(SPLIT.total)}">`)}
       <div style="align-self:end"><button class="btn" data-act="ofSplit">Suggest a split</button></div></div>
     ${L ? `<p class="small muted">${esc(p.name)} · ${num(Math.max(0, p.avail || 0))} btl available. Buyers of this wine or of ${esc(p.brand || "the domain")}, suggested in proportion to what they bought (this wine counts triple). Edit freely.</p>
       <div class="twrap"><table class="t"><thead><tr><th>Client</th><th class="n">This wine</th><th class="n">Domain</th><th>Last order</th><th>Portal account</th><th class="n">Offer</th></tr></thead><tbody>
@@ -531,7 +531,7 @@ function vPre() {
   ui("b2b").pre = mode;
   const hand = `<div class="card"><h3>New pre-order campaign <span class="r"><a data-act="ofPreTemplate">Download template</a></span></h3>
     <div class="form g3f">${products.some(p => p.incoming > 0 && p.isWine) ? fld("From the Cin7 snapshot", `<select data-in="ofSource"><option value="">—</option><option value="snap">Wines on order or in transit</option></select>`) : ""}
-      ${fld("Add a catalogue wine", `<input list="prodList" data-in="ofAddWine" placeholder="Search a wine">`)}
+      ${fld("Add a catalogue wine", `<input data-pick="wine" autocomplete="off" data-in="ofAddWine" placeholder="Search a wine">`)}
       ${fld("Import Excel / CSV", `<input type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" data-in="ofFile" data-f="pre">`)}</div>
     <details style="margin-top:8px"><summary class="small muted" style="cursor:pointer">Paste cells from Excel instead</summary><textarea class="big" id="ofPrePaste" style="min-height:90px;margin-top:8px" data-in="ofPreText" placeholder="Producer, Wine, Vintage, Size, Price, SKU (optional), Max per client, ETA, Deadline, Client (optional), Note">${esc(d.paste || "")}</textarea><button class="btn sm" data-act="ofPrePaste">Read the cells</button></details>
     <div class="twrap" style="margin-top:12px"><table class="t"><thead><tr><th>Producer</th><th>Wine</th><th>Vintage</th><th class="n">cl</th><th class="n">Price SGD</th><th class="n">Max / client</th><th></th></tr></thead><tbody>${d.lines.map(li).join("") || `<tr><td colspan="7" class="empty">No wine yet: pick incoming stock, a catalogue wine, a file, or a blank line.</td></tr>`}</tbody></table></div>
@@ -555,7 +555,7 @@ function vPre() {
 function vPicks() {
   const list = rowsGet("picks").slice().sort((a, b) => (a.account_email ? 1 : 0) - (b.account_email ? 1 : 0) || String(a.account_email || "").localeCompare(String(b.account_email || "")) || (a.sort ?? 999) - (b.sort ?? 999));
   const p = PM[PK.sku];
-  return `<div class="card"><h3>Add a pick</h3><div class="form g3f">${fld("Wine", `<input id="pkWine" list="prodList" data-in="ofPkF" data-f="sku" value="${esc(p ? p.sku + " — " + p.name : "")}" placeholder="Search a wine">`)}
+  return `<div class="card"><h3>Add a pick</h3><div class="form g3f">${fld("Wine", `<input id="pkWine" data-pick="wine" autocomplete="off" data-in="ofPkF" data-f="sku" value="${esc(p ? p.sku + " — " + p.name : "")}" placeholder="Search a wine">`)}
       ${fld("For", `<select data-in="ofPkF" data-f="email"><option value="">Every client</option>${clientAccounts().map(a => `<option value="${esc(a.email)}" ${PK.email === a.email ? "selected" : ""}>${esc(a.company || a.email)}</option>`).join("")}</select>`)}
       ${fld("Order (1 = first)", inp("ofPkF", "sort", PK.sort, `type="number" min="1" placeholder="last"`))}<label class="full">Your comment<textarea rows="2" data-in="ofPkF" data-f="note" placeholder="Why this wine, when to drink it…">${esc(PK.note)}</textarea></label></div>
     <button class="btn pri" style="margin-top:10px" data-act="pkAdd">Add to Alex's Pick</button></div>

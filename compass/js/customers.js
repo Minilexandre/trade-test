@@ -9,11 +9,11 @@ const custHealth = n => { const s = cstats(n); if (!s.n) return ["No order", ""]
 V.customers = () => {
   const u = ui("cust", { who: settings.role === "sales" ? "mine" : "all", t: "", q: "" });
   let list = customers; if (u.who === "mine") list = list.filter(c => custRep(c.name) === settings.me); if (u.t) list = list.filter(c => c.type === u.t);
-  if (u.q) { const q = norm(u.q); list = list.filter(c => c.key.includes(q) || norm(c.addr).includes(q)); }
+  if (u.q) list = list.filter(c => hasWords(c.name + " " + c.addr, u.q));
   const act = list.filter(c => custHealth(c.name)[0] === "Active").length, dorm = list.filter(c => ["Slowing", "Dormant"].includes(custHealth(c.name)[0]));
   return ph("Customers", "Every client who bought or got a quote in November – December, with their history, wines, prices, balance, contacts and your follow-up notes.",
     `<button class="btn pri" data-act="custNew">+ New customer</button>`, "Sell") +
-    `<div class="grid g4 mb">${kpi("Customers", num(list.length), `${act} active in the last 3 weeks`)}${kpi("Revenue Nov–Dec", money(sum(list, c => cstats(c.name).rev)), "orders, excl. quotes")}
+    `<div class="grid g4 mb">${kpi("Customers", num(list.length), `${act} active in the last 3 weeks`)}${kpi("Revenue Nov–Dec", money(sum(list, c => cstats(c.name).rev)), "confirmed orders")}
       ${kpi("To win back", dorm.length, "slowing or dormant")}${kpi("Balance due", money(sum(list, c => custDue(c.name))), list.filter(c => custDue(c.name) > 0).length + " accounts", "#/accounting")}</div>` +
     `<div class="tbar">${chips("cust", "t", [["", "All types"], ...CTYPES.map(t => [t, t, list.length && customers.filter(c => c.type === t && (u.who !== "mine" || custRep(c.name) === settings.me)).length])])}</div>
     <div class="tbar"><input class="inp" style="width:300px" placeholder="Search name or address…" value="${esc(u.q)}" data-in="uiSet" data-v="cust" data-key="q"><span class="sp"></span>
@@ -23,7 +23,6 @@ V.customers = () => {
       { k: "rep", l: "Rep", s: c => custRep(c.name), f: c => esc(custRep(c.name)) }, { k: "last", l: "Last order", s: c => cstats(c.name).last, f: c => fmtD(cstats(c.name).last) || `<span class="muted">—</span>` },
       { k: "health", l: "Status", s: c => custHealth(c.name)[0], f: c => { const h = custHealth(c.name); return badge(h[0], h[1]); } },
       { k: "n", l: "Orders", n: 1, s: c => cstats(c.name).n, f: c => num(cstats(c.name).n) }, { k: "rev", l: "Nov–Dec", n: 1, s: c => cstats(c.name).rev, f: c => money(cstats(c.name).rev) },
-      { k: "q", l: "Open quotes", n: 1, s: c => cstats(c.name).openQuotes.length, f: c => cstats(c.name).openQuotes.length || "" },
       { k: "due", l: "Balance", n: 1, s: c => custDue(c.name), f: c => custDue(c.name) > 0 ? `<span class="${c.hold ? "red b" : ""}">${money(custDue(c.name), 2)}</span>` : `<span class="muted">—</span>` }], list,
       { sort: "rev", dir: -1, href: c => "#/customer/" + encodeURIComponent(c.name), empty: "No customer matches." })}</div>`;
 };
@@ -42,7 +41,7 @@ V.customer = name => {
       ${kpi("Last order", s.last ? fmtDs(s.last) : "—", gap != null ? gap + " days ago" : "")}${kpi("Balance due", money(custDue(name), 2), c.hold ? "on credit hold" : s.unpaid.length + " unpaid invoice(s)")}</div>
     <div class="grid g21"><div>
       <div class="card"><h3>Latest documents<span class="r"><a data-act="chip" data-v="c-${esc(name)}" data-key="tab" data-val="sales">All →</a></span></h3>${docTable("c-ov-" + name, s.rows.slice().sort(by(r => r.date, -1)).slice(0, 6), true)}</div>
-      <div class="card"><h3>Favourite wines<span class="r"><button class="btn sm" data-act="custQuoteFav" data-c="${esc(name)}">Quote favourites</button></span></h3>
+      <div class="card"><h3>Favourite wines<span class="r"><button class="btn sm" data-act="custQuoteFav" data-c="${esc(name)}">Order favourites</button></span></h3>
         ${s.top.slice(0, 6).map(t => { const pp = PM[t.sku]; return `<div class="list-row"><div class="grow">${plink(t.sku)}<div class="small muted">${num(t.qty)} btl · ${plural(t.n, "order")} · last ${fmtDs(t.last)} at ${money(t.price, 2)}</div></div>${pp ? statusBadge(pp.status) : ""}<span class="small ${pp && pp.avail <= 0 ? "red" : "muted"}">${pp ? num(pp.avail) + " avail." : ""}</span></div>`; }).join("") || `<div class="muted">No order in Nov–Dec.</div>`}</div></div>
       <div><div class="card"><h3>Follow-up</h3>${tasks.map(a => `<div class="list-row"><span class="chk" data-act="actDone" data-id="${a.id}"></span><div class="grow">${esc(a.text)}<div class="small ${a.due && a.due <= ASOF ? "red" : "muted"}">${a.due ? "due " + fmtD(a.due) : "no date"}</div></div></div>`).join("") || `<div class="muted small">No open task.</div>`}
         <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">${ACT_TYPES.map(([t, i]) => `<button class="btn sm" data-act="actNew" data-c="${esc(name)}" data-t="${t}">${i} ${t}</button>`).join("")}</div></div>
@@ -51,7 +50,7 @@ V.customer = name => {
       ${p.delivery ? `<div class="card"><h3>Delivery instructions</h3><div class="small">${esc(p.delivery)}</div></div>` : ""}</div></div>`;
   }
   if (u.tab === "sales") { const F = { all: () => 1, quote: r => r.kind === "quote", order: r => r.kind === "order", inv: r => r.invoiced, unpaid: r => r.invoiced && !r.paid };
-    body = `<div class="tbar">${chips("c-" + name, "st", [["all", "All", s.rows.length], ["quote", "Quotes", s.quotes.length], ["order", "Orders", s.orders.length], ["inv", "Invoices", s.rows.filter(F.inv).length], ["unpaid", "Unpaid", s.unpaid.length]])}</div><div class="card">${docTable("c-s-" + name, s.rows.filter(F[u.st] || F.all))}</div>`; }
+    body = `<div class="tbar">${chips("c-" + name, "st", [["all", "All", s.rows.length], ["quote", "Unconfirmed", s.quotes.length], ["order", "Confirmed", s.orders.length], ["inv", "Invoices", s.rows.filter(F.inv).length], ["unpaid", "Unpaid", s.unpaid.length]])}</div><div class="card">${docTable("c-s-" + name, s.rows.filter(F[u.st] || F.all))}</div>`; }
   if (u.tab === "wines") { const words = norm(u.q || "").split(/\s+/).filter(Boolean);
     const bought = !words.length ? s.top : s.top.filter(t => { const p = PM[t.sku] || {}, hay = norm([pname(t.sku), t.sku, p.brand, p.region, p.appellation, p.grape, p.country].filter(Boolean).join(" ")); return words.every(w => hay.includes(w)); });
     body = `<div class="tbar"><input class="inp" style="width:340px;max-width:100%" type="search" placeholder="Has ${esc(name)} bought…? Wine, producer, SKU" value="${esc(u.q || "")}" data-in="uiSet" data-v="c-${esc(name)}" data-key="q"><span class="sp"></span>
@@ -60,7 +59,7 @@ V.customer = name => {
       { k: "price", l: "Last price", n: 1, f: t => money(t.price, 2) }, { k: "ws", l: "Wholesale", n: 1, s: t => PM[t.sku]?.ws || 0, f: t => PM[t.sku] ? money(PM[t.sku].ws, 2) : "" },
       { k: "avail", l: "Available", n: 1, s: t => PM[t.sku]?.avail ?? -1, f: t => PM[t.sku] ? `<span class="${PM[t.sku].avail <= 0 ? "red" : ""}">${num(PM[t.sku].avail)}</span>` : "" },
       { k: "st", l: "Stock", s: t => PM[t.sku]?.status || "", f: t => PM[t.sku] ? statusBadge(PM[t.sku].status) : "" },
-      { k: "a", l: "", sort: false, f: t => `<button class="btn sm" data-act="custQuoteSku" data-c="${esc(name)}" data-sku="${esc(t.sku)}">+ Quote</button>` }], bought, { sort: "qty", dir: -1, empty: words.length ? "No purchase matches this search." : "No wine bought in Nov–Dec." })}</div>`; }
+      { k: "a", l: "", sort: false, f: t => `<button class="btn sm" data-act="custQuoteSku" data-c="${esc(name)}" data-sku="${esc(t.sku)}">+ Order</button>` }], bought, { sort: "qty", dir: -1, empty: words.length ? "No purchase matches this search." : "No wine bought in Nov–Dec." })}</div>`; }
   if (u.tab === "account") { const ages = s.unpaid.map(r => dayDiff(r.date, ASOF));
     body = `<div class="grid g4 mb">${kpi("Balance due", money(custDue(name), 2), c.hold ? "credit hold" : "Cin7 " + money(c.due, 2) + " + invoiced here")}${kpi("Unpaid invoices", s.unpaid.length, money(sum(s.unpaid, r => r.due)))}${kpi("Oldest unpaid", ages.length ? Math.max(...ages) + " days" : "—", "")}${kpi("Credit limit", p.credit ? money(p.credit) : "—", "terms " + c.terms)}</div>
     <div class="card"><h3>Unpaid invoices<span class="r">${s.unpaid.length ? `<button class="btn sm" data-act="custRemind" data-c="${esc(name)}">Payment reminder</button>` : ""}</span></h3>${table("c-a-" + name, [{ k: "no", l: "Order", f: r => dlink(r) }, { k: "date", l: "Date", f: r => fmtD(r.date) },
@@ -73,7 +72,7 @@ V.customer = name => {
       ${addrs.map((a, i) => `<div class="list-row"><div class="grow"><b>${esc(a.label || "Delivery")}</b><div class="small">${esc(a.addr)}</div>${a.hours ? `<div class="small muted">Hours: ${esc(a.hours)}</div>` : ""}</div><button class="btn sm danger" data-act="addrDel" data-c="${esc(name)}" data-i="${i}">✕</button></div>`).join("")}
       <div class="form" style="grid-template-columns:1fr;margin-top:12px"><label>Delivery instructions<textarea rows="3" data-in="cprof" data-c="${esc(name)}" data-f="delivery" placeholder="e.g. back door, before 11am, call the sommelier">${esc(p.delivery || "")}</textarea></label></div></div></div>`;
   if (u.tab === "activity") { const ev = acts.map(a => ({ d: a.date, html: `<b>${(ACT_TYPES.find(t => t[0] === a.type) || ["", "•"])[1]} ${esc(a.type)}</b> — ${esc(a.text)}${a.type === "Task" ? ` ${a.done ? badge("done", "g") : badge(a.due ? "due " + fmtDs(a.due) : "open", a.due && a.due <= ASOF ? "r" : "a")}` : ""}<div class="small muted">${esc(a.by)}</div>`, cls: a.type === "Task" && !a.done ? "au" : "done", id: a.id }))
-      .concat(s.rows.map(r => ({ d: r.date, html: `${r.kind === "quote" ? "Quote" : r.kind === "credit" ? "Credit note" : "Order"} ${dlink(r)} · ${money(r.total)} ${docBadge(r)}`, cls: "" })) ).sort(by(x => x.d, -1));
+      .concat(s.rows.map(r => ({ d: r.date, html: `${r.kind === "credit" ? "Credit note" : "Order"} ${dlink(r)} · ${money(r.total)} ${docBadge(r)}`, cls: "" })) ).sort(by(x => x.d, -1));
     body = `<div class="grid g12"><div class="card"><h3>Log something</h3><div class="form" style="grid-template-columns:1fr 1fr"><label>Type<select id="acType">${ACT_TYPES.map(t => `<option>${t[0]}</option>`).join("")}</select></label><label>Date / due<input type="date" id="acDate" value="${ASOF}"></label>
       <label class="full">What happened / what to do<textarea id="acText" rows="4" placeholder="e.g. Tasted the new vintage with the sommelier — wants 2 cases in January"></textarea></label></div><button class="btn pri" style="margin-top:12px" data-act="actSave" data-c="${esc(name)}">Save</button></div>
       <div class="card"><h3>Timeline</h3><ul class="tl">${ev.map(x => `<li class="${x.cls}"><div>${x.html}</div><div class="when">${fmtD(x.d)}${x.id ? ` · <a data-act="actDel" data-id="${x.id}">delete</a>` : ""}</div></li>`).join("") || `<li>No activity.</li>`}</ul></div></div>`; }
@@ -89,10 +88,10 @@ V.customer = name => {
     <div class="hero"><div class="pic" style="${c.type === "Private client" ? "background:var(--brass)" : ""}">${esc(initials(name))}</div><div><h1>${esc(name)}</h1>
       <div class="meta">${badge(c.type, "gr")} ${badge(h[0], h[1])} <span class="tag">${esc(c.tier)}</span> <span class="tag">${esc(c.terms)}</span> ${custRep(name) ? `<span class="tag">rep ${esc(custRep(name))}</span>` : ""} ${c.hold ? badge("credit hold", "r") : ""}${(p.tags || "").split(",").filter(x => x.trim()).map(t => ` <span class="tag">#${esc(t.trim())}</span>`).join("")}</div>
       <div class="small muted" style="margin-top:6px">${esc(c.addr || "")}</div></div>
-      <div class="act"><button class="btn" data-act="actNew" data-c="${esc(name)}" data-t="Call">☎ Log</button><button class="btn" data-act="aiFor" data-c="${esc(name)}">✦ AI order</button><button class="btn pri" data-act="custQuote" data-c="${esc(name)}">+ New quote</button></div></div>` +
+      <div class="act"><button class="btn" data-act="actNew" data-c="${esc(name)}" data-t="Call">☎ Log</button><button class="btn" data-act="aiFor" data-c="${esc(name)}">✦ AI order</button><button class="btn pri" data-act="custQuote" data-c="${esc(name)}">+ New order</button>${typeof portalTab === "function" ? `<button class="btn" data-act="b2bInvite" data-c="${esc(name)}">Create B2B access</button>` : ""}</div></div>` +
     tabs("c-" + name, T) + body;
 };
-const docTable = (id, rows, compact) => table(id, [{ k: "no", l: "No.", f: r => `<b>${dlink(r)}</b>` }, { k: "kind", l: "Type", f: r => badge(r.kind, r.kind === "quote" ? "b" : r.kind === "credit" ? "v" : "gr") }, { k: "date", l: "Date", f: r => fmtD(r.date) },
+const docTable = (id, rows, compact) => table(id, [{ k: "no", l: "No.", f: r => `<b>${dlink(r)}</b>` }, { k: "date", l: "Date", f: r => fmtD(r.date) },
   { k: "status", l: "Status", f: docBadge }, ...(compact ? [] : [{ k: "ful", l: "Fulfilment", f: r => fulBadge(r.ful) }, { k: "pay", l: "Invoice", f: payBadge }, { k: "rep", l: "Rep" }]), { k: "total", l: "Total", n: 1, f: r => money(r.total, 2) }], rows,
   { sort: compact ? null : "date", dir: -1, href: r => "#/doc/" + encodeURIComponent(r.id), all: compact, nopager: compact, empty: "No document." });
 
@@ -111,7 +110,7 @@ Object.assign(ACT, {
       `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="custCreate">Create</button>`); },
   custCreate() { const n = $("#ncN").value.trim(); if (!n) return; if (CM[n]) { toast("This customer already exists"); return; }
     NEWC.upsert({ id: n, name: n, addr: $("#ncA").value.trim(), due: 0, hold: 0, last: "" }); CPROF.set(n, { type: $("#ncT").value, terms: $("#ncTe").value, rep: settings.me, contacts: $("#ncC").value.trim() ? [{ name: $("#ncC").value.trim(), email: $("#ncE").value.trim(), role: "Main contact" }] : [] });
-    const c = buildCustomer({ name: n, addr: $("#ncA").value.trim(), isNew: true }); customers.push(c); CM[n] = c; datalists(); closeModal(); location.hash = "#/customer/" + encodeURIComponent(n); },
+    const c = buildCustomer({ name: n, addr: $("#ncA").value.trim(), isNew: true }); customers.push(c); CM[n] = c; closeModal(); location.hash = "#/customer/" + encodeURIComponent(n); },
   custQuote(el) { quoteFor(el.dataset.c, []); },
   custQuoteFav(el) { quoteFor(el.dataset.c, cstats(el.dataset.c).top.filter(t => PM[t.sku] && PM[t.sku].avail > 0).slice(0, 6).map(t => ({ sku: t.sku }))); },
   custQuoteSku(el) { quoteFor(el.dataset.c, [{ sku: el.dataset.sku }]); },
