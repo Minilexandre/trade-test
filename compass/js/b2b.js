@@ -9,7 +9,7 @@
 const SB = { url: "https://duecmtzeiafffrzvrwgo.supabase.co", key: "sb_publishable_dBBY55xULrzdruhtNSw7Kw_wN0xAK57", bucket: "galiena-media" };
 /* the 100 wines already on the portal: visible by default until ticked off here */
 const B2B0 = new Set(DB.B2B0 || []);
-const B2BS = { orders: null, samples: null, accounts: null, cat: null, at: 0, busy: "", err: "", migrated: null };
+const B2BS = { orders: null, samples: null, accounts: null, requests: null, cat: null, at: 0, busy: "", err: "", migrated: null };
 
 /* allocations, pre-orders and Alex's Pick: js/b2b-offers.js fills these hooks */
 const B2BX = { push() { }, statuses() { }, refresh() { }, poll() { }, reset() { }, tabs: () => [], body: () => "" };
@@ -149,6 +149,14 @@ function b2bCust(email, company) {
 const b2bPending = () => (B2BS.orders || []).filter(o => !b2bDocOf("order", o.id) && (o.status || "received") === "received").length
   + (B2BS.samples || []).filter(s => !b2bDocOf("sample", s.id) && (s.status || "requested") === "requested").length;
 
+/* access requests left on the portal sign-in page */
+const newRequests = () => (B2BS.requests || []).filter(r => (r.status || "new") === "new");
+async function b2bReadRequests() {
+  const before = B2BS.requests ? newRequests().length : null, sig = JSON.stringify(B2BS.requests);
+  try { B2BS.requests = await sb("/rest/v1/access_requests?select=*&order=created_at.desc"); } catch (e) { B2BS.requests ||= []; return false; }
+  if (before != null && newRequests().length > before) toast(plural(newRequests().length - before, "new access request") + " on the B2B portal");
+  return JSON.stringify(B2BS.requests) !== sig;
+}
 async function b2bRefresh(quiet) {
   if (!b2bOn() || B2BS.busy) return; B2BS.busy = "Loading…"; B2BS.err = ""; if (!quiet) rerender();
   const one = async (k, path, fb) => { try { B2BS[k] = await sb(path); return true; } catch (e) { if (fb) { try { B2BS[k] = await sb(fb); return false; } catch (e2) { e = e2; } } B2BS.err = (B2BS.err ? B2BS.err + " · " : "") + k + ": " + e.message; return false; } };
@@ -158,6 +166,7 @@ async function b2bRefresh(quiet) {
     one("accounts", "/rest/v1/accounts?select=*&order=company", null),
     (async () => { try { B2BS.cat = await sb("/rest/v1/rpc/b2b_catalogue", { method: "POST", body: "{}" }); adoptPortalPhotos(); return true; }
       catch (e) { try { B2BS.cat = await sb("/rest/v1/products?select=sku,stock,price,stock_simulated"); } catch (e2) { B2BS.err = (B2BS.err ? B2BS.err + " · " : "") + "catalogue: " + e2.message; } return false; } })()]);
+  await b2bReadRequests();
   B2BS.migrated = m[3] && B2BS.orders && (!B2BS.orders.length || "status" in B2BS.orders[0]);
   B2BS.at = Date.now(); B2BS.busy = ""; rerender();
   if (B2BS.migrated) { b2bAutoImport(); b2bPushStatuses(true); }
@@ -267,6 +276,7 @@ async function b2bPollOrders() {
     else if (b2bAutoImport()) b2bPushStatuses(true);
     if (ch) { if (b2bPending() > before) toast(`New on the B2B portal: ${plural(b2bPending() - before, "order")} to import`); renderNav(cur.view); if (cur.view === "b2b" && !pageBusy()) rerender(); } }
   catch (e) { SYNC.pollErr = e.message; }
+  if (await b2bReadRequests()) { renderNav(cur.view); if (cur.view === "b2b" && !pageBusy()) rerender(); }
   await B2BX.poll();
   syncShow();
 }
@@ -324,7 +334,7 @@ V.b2b = () => {
     + (on ? `<div class="syncbar ${syncText()[0]}"><i></i><span>${esc(syncText()[1])}</span><span class="small muted">Auto-sync: 5 s after a change, at startup and every 5 minutes · orders checked every minute${SYNC.polled ? " (last " + ago(new Date(SYNC.polled).toISOString()) + ")" : ""}</span></div>` : "");
   const kp = `<div class="grid g4 mb">${kpi("To import", num(pend), "orders and samples from the portal", "", pend ? "dark" : "")}${kpi("On the portal", num(vis.length), "wines ticked visible")}
     ${kpi("Changes to publish", changed == null ? "—" : num(changed), changed == null ? "connect to compare" : "stock, prices, visibility")}${kpi("Last sync", pub && pub.at ? ago(pub.at) : "—", pub && pub.at ? `${plural(pub.n, "wine")} · ${plural(pub.np || 0, "producer")}` : "never from this browser")}</div>`;
-  const T = [["orders", "Orders", pend || null], ["catalogue", "Catalogue", vis.length], ["accounts", "Accounts", (B2BS.accounts || []).filter(a => a.role === "client").length || null], ["connect", "Connection"]];
+  const T = [["orders", "Orders", pend || null], ["catalogue", "Catalogue", vis.length], ["accounts", "Accounts", newRequests().length || (B2BS.accounts || []).filter(a => a.role === "client").length || null], ["connect", "Connection"]];
   T.splice(3, 0, ...B2BX.tabs());
   let body = B2BX.body(u.tab);
   if (u.tab === "connect") body = `<div class="grid g2"><div class="card"><h3>Portal admin account</h3>${on ? `<p>Signed in as <b>${esc(settings.sbSession.email || "")}</b>. The session renews itself; the password is not kept.</p><button class="btn" data-act="b2bLogout">Sign out</button>`
@@ -369,7 +379,12 @@ V.b2b = () => {
   }
   if (u.tab === "accounts") {
     const acc = (B2BS.accounts || []).filter(a => a.role === "client");
-    body = !on ? `<div class="card empty">Connect to the portal to see its accounts.</div>` : `<div class="card">${table("b2ba", [
+    const reqs = newRequests();
+    body = !on ? `<div class="card empty">Connect to the portal to see its accounts.</div>` : (reqs.length ? `<div class="card"><h3>Access requests<span class="r">${plural(reqs.length, "new request")}</span></h3>${table("b2br", [
+      { k: "name", l: "From", f: r => `<b>${esc(r.name || "")}</b><div class="small muted">${esc(r.company || "")}</div>` },
+      { k: "email", l: "Contact", f: r => `${esc(r.email || "")}<div class="small muted">${esc(r.phone || "")}</div>` },
+      { k: "message", l: "Message", sort: false, f: r => `<span class="small">${esc(r.message || "")}</span>` }, { k: "created_at", l: "Received", f: r => fmtDs(String(r.created_at || "").slice(0, 10)) },
+      { k: "a", l: "", sort: false, f: r => `<button class="btn sm pri" data-act="reqApprove" data-id="${esc(r.id)}">Approve</button> <button class="btn sm" data-act="reqRefuse" data-id="${esc(r.id)}">Refuse</button>` }], reqs, { sort: "created_at", dir: -1, all: 1 })}</div>` : "") + `<div class="card">${table("b2ba", [
       { k: "company", l: "Portal account", f: a => `${esc(a.company)}<div class="small muted">${esc(a.email)}${a.active === false ? " · inactive" : ""}</div>` }, { k: "tier", l: "Portal tier" },
       { k: "delivery", l: "Delivery details", sort: false, f: a => (typeof profileList === "function" && profileList(profileOf(a.email))) || `<span class="muted small">not filled in</span>` },
       { k: "core", l: "Compass customer", sort: false, f: a => { const g = a.core_customer || b2bCust(a.email, a.company); return `<input data-pick="cust" autocomplete="off" style="min-width:180px;max-width:220px" value="${esc(g)}" data-in="b2bLink" data-email="${esc(a.email)}" placeholder="Pick a customer">${a.core_customer ? "" : g ? ` <span class="small muted">suggested</span>` : ""}`; } },
@@ -392,7 +407,7 @@ Object.assign(ACT, {
       ui("b2b").tab = "orders"; toast("Connected to the B2B portal"); B2BS.at = 0; SYNC.err = ""; rerender(); syncShow(); setTimeout(() => compassPublish("start"), 1500); }
     catch (e) { toast("No connection: " + e.message); }
   },
-  b2bLogout() { const s = settings.sbSession; settings.sbSession = null; Object.assign(B2BS, { orders: null, samples: null, accounts: null, cat: null, at: 0, err: "", migrated: null }); B2BX.reset(); clearTimeout(SYNC.t); Object.assign(SYNC, { err: "", pending: false, ok: null }); syncShow();
+  b2bLogout() { const s = settings.sbSession; settings.sbSession = null; Object.assign(B2BS, { orders: null, samples: null, accounts: null, requests: null, cat: null, at: 0, err: "", migrated: null }); B2BX.reset(); clearTimeout(SYNC.t); Object.assign(SYNC, { err: "", pending: false, ok: null }); syncShow();
     if (s) fetch(SB.url + "/auth/v1/logout", { method: "POST", headers: sbH(s.access_token) }).catch(() => { }); rerender(); },
   b2bRefresh() { b2bRefresh(); },
   b2bPushStatuses() { b2bPushStatuses(false); },
@@ -427,7 +442,7 @@ INP.b2bLink = el => { const v = el.value.trim(); if (v && !CM[v]) { toast("Unkno
 
 /* nav entry + counter, and push statuses when a B2B document moves */
 NAV.splice(NAV.findIndex(n => n[0] === "customers") + 1, 0, ["b2b", "⇄", "B2B portal"]);
-{ const nc0 = navCount; navCount = k => k === "b2b" ? (b2bPending() ? [b2bPending(), "hot"] : null) : nc0(k); }
+{ const nc0 = navCount; navCount = k => k === "b2b" ? (b2bPending() + newRequests().length ? [b2bPending() + newRequests().length, "hot"] : null) : nc0(k); }
 { const up0 = DOCS.upsert.bind(DOCS); let t2; DOCS.upsert = x => { const r = up0(x); if (x && x.b2b && b2bOn() && B2BS.migrated) { clearTimeout(t2); t2 = setTimeout(() => b2bPushStatuses(true), 800); } return r; }; }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && b2bOn() && Date.now() - B2BS.at > 120000) b2bRefresh(true); });
 /* auto-sync: any change to wines, wine pages, producer pages, allocations or B2B ticks → publish 5 s later */

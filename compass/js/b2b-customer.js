@@ -139,23 +139,41 @@ if (cur.view === "customer" || cur.view === "b2b") rerender();
 
 /* portal access for one customer: the portal function creates the account and returns the link to pass on */
 function inviteContact(name) { const cs = CPROF.get(name).contacts || []; return cs.find(c => c.email) || cs[0] || {}; }
+/* one dialog for both ways in: from a customer file, or from an access request (the customer is then linked or created) */
+function inviteModal(name, req) {
+  if (!b2bOn()) { modal("Create B2B access", `<p>Sign in to the portal once (B2B portal → Connection), then this button creates the access.</p>`, `<button class="btn" data-act="closeModal">Close</button><a class="btn pri" href="#/b2b">Open Connection</a>`); return; }
+  const c = CM[name], tier = c && ["Retail", "MSP"].includes(c.tier) ? c.tier : "Wholesale";
+  modal("Create B2B access — " + esc(req ? req.company || req.name : name), `<div class="form">${req ? `<label class="full">Compass customer (pick one, or a new name to create it)<input id="ivCust" data-pick="cust" autocomplete="off" value="${esc(name)}"></label>` : ""}
+    <label class="full">E-mail<input id="ivE" type="email" value="${esc(req ? req.email || "" : inviteContact(name).email || "")}" placeholder="buyer@…"></label>
+    <label>Company shown on the portal<input id="ivC" value="${esc(req ? req.company || name : name)}"></label><label>Price tier<select id="ivT">${["Wholesale", "MSP", "Retail"].map(t => `<option ${t === tier ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>`,
+    `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="b2bInviteGo" data-c="${esc(name)}" data-req="${esc(req ? req.id : "")}">Create access</button>`);
+}
+const reqOf = id => (B2BS.requests || []).find(r => String(r.id) === String(id));
+async function reqSet(id, status) {
+  await sb(`/rest/v1/access_requests?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status }) });
+  const r = reqOf(id); if (r) r.status = status; renderNav(cur.view);
+}
 Object.assign(ACT, {
-  b2bInvite(el) { const name = el.dataset.c, c = CM[name]; if (!c) return;
-    if (!b2bOn()) { modal("Create B2B access", `<p>Sign in to the portal once (B2B portal → Connection), then this button creates the access.</p>`, `<button class="btn" data-act="closeModal">Close</button><a class="btn pri" href="#/b2b">Open Connection</a>`); return; }
-    const tier = ["Retail", "MSP"].includes(c.tier) ? c.tier : "Wholesale";
-    modal("Create B2B access — " + esc(name), `<div class="form"><label class="full">E-mail<input id="ivE" type="email" value="${esc(inviteContact(name).email || "")}" placeholder="buyer@…"></label>
-      <label>Company shown on the portal<input id="ivC" value="${esc(name)}"></label><label>Price tier<select id="ivT">${["Wholesale", "MSP", "Retail"].map(t => `<option ${t === tier ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>`,
-      `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="b2bInviteGo" data-c="${esc(name)}">Create access</button>`); },
-  async b2bInviteGo(el) { const customer = el.dataset.c, email = $("#ivE").value.trim().toLowerCase(), company = $("#ivC").value.trim(), tier = $("#ivT").value;
+  b2bInvite(el) { const name = el.dataset.c; if (CM[name]) inviteModal(name); },
+  reqApprove(el) { const r = reqOf(el.dataset.id); if (r) inviteModal(resolveCust(r.company || r.name) || r.company || r.name || "", r); },
+  async reqRefuse(el) { const r = reqOf(el.dataset.id); if (!r || !confirm(`Refuse the access request of ${r.company || r.name}?`)) return;
+    try { await reqSet(r.id, "refused"); toast("Request refused"); } catch (e) { toast("Not saved: " + e.message); } rerender(); },
+  async b2bInviteGo(el) { const req = el.dataset.req ? reqOf(el.dataset.req) : null, email = $("#ivE").value.trim().toLowerCase(), company = $("#ivC").value.trim(), tier = $("#ivT").value;
+    let customer = req ? $("#ivCust").value.trim() : el.dataset.c;
     if (!/^\S+@\S+\.\S+$/.test(email)) { toast("Enter a valid e-mail"); return; }
+    if (!customer) { toast("Choose or name the Compass customer"); return; }
     el.disabled = true;
     try {
+      if (req) customer = customers.find(c => norm(c.name) === norm(customer))?.name
+        || newCustomer(customer, { prof: { contacts: [{ name: req.name || "", email, phone: req.phone || "", role: "Main contact" }] } });
       const res = await sb("/functions/v1/client-invite", { method: "POST", body: JSON.stringify({ email, company, customer, tier }) });
       if (!res || !res.link) throw new Error("no link returned");
+      let warn = "";
+      if (req) try { await reqSet(req.id, "approved"); } catch (e) { warn = "The access exists, but the request could not be marked approved: " + e.message; }
       B2BS.at = 0; b2bRefresh(true);
-      const phone = String(inviteContact(customer).phone || "").replace(/\D/g, ""), wa = phone.length === 8 ? "65" + phone : phone;
+      const phone = String((req && req.phone) || inviteContact(customer).phone || "").replace(/\D/g, ""), wa = phone.length === 8 ? "65" + phone : phone;
       const msg = `Hello, here is your access to the Galiena trade portal: ${res.link}`;
-      modal("Access ready", `<p class="small muted" style="margin-top:0">For ${esc(email)} · ${esc(tier)} prices. Send this link to the client.</p><div class="form" style="grid-template-columns:1fr"><label>Link<input id="ivL" readonly value="${esc(res.link)}"></label></div>`,
+      modal("Access ready", `${warn ? `<div class="notice">${esc(warn)}</div>` : ""}<p class="small muted" style="margin-top:0">For ${esc(email)} · ${esc(tier)} prices. Send this link to the client.</p><div class="form" style="grid-template-columns:1fr"><label>Link<input id="ivL" readonly value="${esc(res.link)}"></label></div>`,
         `<button class="btn" data-act="closeModal">Close</button><button class="btn" data-act="b2bInviteCopy">Copy link</button><a class="btn" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}">WhatsApp</a><a class="btn pri" href="mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Galiena trade access")}&body=${encodeURIComponent(msg)}">E-mail</a>`, true);
     } catch (e) { el.disabled = false; toast("Access not created: " + e.message); }
   },

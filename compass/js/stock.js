@@ -30,6 +30,8 @@ const prodDefs = () => { const uniq = f => [...new Set(products.map(f).filter(Bo
     sel("cat", "Category", p => p.cat), sel("status", "Stock status", p => p.status),
     { k: "price", l: "Wholesale price", type: "range", get: p => p.ws }, { k: "stock", l: "Bottles available", type: "range", get: p => p.avail }, { k: "cover", l: "Cover (weeks)", type: "range", get: p => p.rate > 0 ? p.cover : "" },
     sel("portal", "On portal", p => b2bVis(p) ? "Yes" : "No", ["Yes", "No"]), sel("photo", "Has photo", p => wineImg(p.sku) ? "Yes" : "No", ["Yes", "No"])]; };
+/* same flag as the "Visible" tick of the B2B catalogue */
+const portalTick = p => p.isWine ? `<span class="chk ${b2bVis(p) ? "on" : ""}" data-act="b2bVis" data-sku="${esc(p.sku)}" title="Shown on the B2B portal">${b2bVis(p) ? "✓" : ""}</span>` : "";
 const PROD_COLS = [
   { k: "pic", l: "", name: "Picture", sort: false, f: p => wineThumb(p.sku) },
   { k: "name", l: "Wine", f: p => `<a href="#/product/${encodeURIComponent(p.sku)}" class="b">${esc(p.name)}</a><div class="small muted">${esc(p.sku)} · ${esc(p.brand || "—")}${p.region ? " · " + esc(p.region) : ""}</div>` },
@@ -38,7 +40,7 @@ const PROD_COLS = [
   { k: "rate", l: "Per week", n: 1, f: p => p.rate ? num(p.rate, 1) : "" }, { k: "cover", l: "Cover", s: p => p.status === "Allocation" ? 999 : p.cover === Infinity ? 998 : p.cover, f: coverCell },
   { k: "status", l: "Status", f: p => statusBadge(p.status) }, { k: "ws", l: "Wholesale", n: 1, f: p => money(p.ws, 2) }, { k: "rt", l: "Retail", n: 1, f: p => money(p.rt, 2) },
   { k: "vint", l: "Vintage", off: true, s: p => vintOf(p), f: p => esc(vintOf(p) || "NV") }, { k: "size", l: "Size", off: true, n: 1, s: p => +p.size, f: p => p.size ? esc(p.size) + " cl" : "" },
-  { k: "portal", l: "Portal", off: true, s: p => b2bVis(p) ? 1 : 0, f: p => b2bVis(p) ? badge("on portal", "g") : "" }];
+  { k: "portal", l: "On B2B portal", s: p => b2bVis(p) ? 1 : 0, f: p => portalTick(p) }];
 V.products = () => {
   const init = { show: "active" }, defs = prodDefs(), list = listFilter("prod", defs, products, init);
   const views = PF_NAMES.map(([v, n]) => ({ n: `${n} ${num(products.filter(PF[v]).length)}`, flt: { show: v } }));
@@ -113,7 +115,6 @@ function suggestQty(p) { if (isAlloc(p) || !p.isWine || p.rate <= 0) return 0; c
 /* ---------- DOMAINS ---------- */
 const DOM_F = { all: () => true, alloc: d => d.alloc, free: d => !d.alloc, b2b: d => d.b2b > 0, todo: d => d.b2b > 0 && d.sc < 9 };
 const DOM_COLS = [
-  { k: "vis", l: "Portal", s: d => d.pr.b2b_visible ? 1 : 0, f: d => `<span class="chk ${d.pr.b2b_visible ? "on" : ""}" data-act="prodVis" data-d="${esc(d.name)}" title="Producer page shown on the portal">${d.pr.b2b_visible ? "✓" : ""}</span>` },
   { k: "img", l: "Photo", s: d => d.pr.image ? 1 : 0, f: d => d.pr.image ? `<img src="${esc(d.pr.image)}" alt="" loading="lazy" style="height:26px;width:40px;object-fit:cover;border-radius:4px;vertical-align:middle">` : "" },
   { k: "name", l: "Domain", f: d => `<a href="#/domain/${encodeURIComponent(d.name)}" class="b">${esc(d.name)}</a>${d.alloc ? " " + badge("allocation", "au") : ""}<div class="small muted">${esc(d.pr.tagline || d.region || "")}</div>` },
   { k: "region", l: "Region" }, { k: "code", l: "Code", off: true, f: d => `<span class="mono">${esc(d.code)}</span>` },
@@ -147,7 +148,7 @@ V.domain = name => {
   return `<div class="crumb"><a href="#/domains">Domains</a> › ${esc(name)}</div><div class="hero"><div class="pic">${esc(initials(name))}</div><div><h1>${esc(name)}</h1><div class="meta">${d.alloc ? badge("Allocation", "au") : badge("Replenishable", "g")}<span class="tag">${esc(d.region || "—")}</span><span class="tag mono">${esc(d.code)}</span><span class="tag">${plural(d.ps.length, "wine")}</span><span class="tag">page ${prodScore(name)}/${PROD_FIELDS.length}</span></div></div>
       <div class="act"><button class="btn" data-act="newProd" data-dom="${esc(name)}">+ New wine</button><button class="btn pri" data-act="poNewFor" data-s="${esc(name)}">+ New PO</button></div></div>` + tabs(tv, [["profile", "Producer page"], ["photos", "Photo & logo"], ["wines", "Wines", d.ps.length], ["supply", "Allocation & POs"]]) +
     (u.tab === "wines" ? `<div class="card"><h3>Wines</h3>${table("d-" + name, [{ k: "name", l: "Wine", f: p => plink(p.sku) + `<div class="small muted">${esc(p.sku)}</div>` }, { k: "avail", l: "Avail.", n: 1, f: p => num(p.avail) }, { k: "incoming", l: "Incoming", n: 1, f: p => p.incoming ? num(p.incoming) : "" },
-      { k: "rate", l: "/week", n: 1, f: p => p.rate ? num(p.rate, 1) : "" }, { k: "status", l: "Status", f: p => statusBadge(p.status) }, { k: "a", l: "", sort: false, f: p => `<button class="btn sm" data-act="newVint" data-sku="${esc(p.sku)}">New vintage</button>` }], d.ps, { sort: "rate", dir: -1 })}</div>
+      { k: "rate", l: "/week", n: 1, f: p => p.rate ? num(p.rate, 1) : "" }, { k: "status", l: "Status", f: p => statusBadge(p.status) }, { k: "portal", l: "On B2B portal", s: p => b2bVis(p) ? 1 : 0, f: p => portalTick(p) }], d.ps, { sort: "rate", dir: -1 })}</div>
       `
     : u.tab === "supply" ? `<div class="grid g2"><div class="card"><h3>Allocation</h3><div><span class="chk ${d.alloc ? "on" : ""}" data-act="domAlloc" data-d="${esc(name)}">${d.alloc ? "✓" : ""}</span> This domain is on allocation</div>
         <div class="form" style="grid-template-columns:1fr;margin-top:12px"><label>Next allocation / release<input value="${esc(o.next || "")}" data-in="allocField" data-d="${esc(name)}" data-f="next" placeholder="e.g. March 2027 — 2024 vintage"></label>

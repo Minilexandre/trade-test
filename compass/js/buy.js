@@ -48,7 +48,7 @@ V.purchasing = () => {
       { k: "cost", l: "Cost", n: 1, f: n => num(n.cost, 2) }, { k: "ws", l: "Wholesale", n: 1, f: n => money(n.ws, 2) }, { k: "created", l: "Created", f: n => fmtD(n.created) }], np, { sort: "created", dir: -1, empty: "No new product yet. New vintages created from a product file or a supplier invoice land here." })}
       <p class="small muted">Import the file in Cin7 Core (Inventory → Products → Import) so the new SKUs exist there before the PO is keyed in.</p></div>`; }
   return ph("Purchase orders", "Prepare POs for the domains: from a <b>supplier invoice or proforma</b> (PDF, photo, Excel or pasted text), from the depletion suggestions, or by hand. New vintages are created on the fly. Purchasing is read-only in Cin7 for this profile, so each PO comes with a Cin7 import file.",
-    `<button class="btn" data-act="poNew">+ Blank PO</button><a class="btn gold" href="#/poimport">⇪ From supplier invoice</a>`, "Buy & ship") +
+    `<button class="btn" data-act="poNew">+ Blank PO</button><button class="btn" data-act="poVint" data-id="">+ New vintage</button><a class="btn gold" href="#/poimport">⇪ From supplier invoice</a>`, "Buy & ship") +
     tabs("purch", [["pos", "Purchase orders", all.length], ["suggest", "Reorder suggestions", sug.length], ["newp", "New products", NEWP.all().length]]) + body;
 };
 
@@ -56,6 +56,8 @@ V.po = id => {
   const po = PO.get(id); if (!po) return ph("PO not found", "", `<a class="btn" href="#/purchasing">All POs</a>`);
   const ed = po.status === "Draft" || po.status === "Sent", i = PO_FLOW.indexOf(po.status), ships = SHIP.all().filter(s => !["Arrived", "Delivered"].includes(s.status));
   const cur = po.currency || "EUR";
+  if (ed && !po.lines.length && IMP.po !== id) impReset(id, po.supplier, cur); /* an empty draft offers the drop zone straight away */
+  const reading = ed && IMP.po === id;
   return `<div class="crumb"><a href="#/purchasing">Purchase orders</a> › ${po.id}</div>
     <div class="hero"><div class="pic">PO</div><div><h1>${po.id} · ${esc(po.supplier)}</h1><div class="meta">${poBadge(po.status)}<span class="tag">${fmtD(po.date)}</span><span class="tag">${plural(po.lines.length, "wine")} · ${num(sum(po.lines, l => l.qty))} btl</span><span class="tag">${cur} ${num(poValue(po), 2)}</span>${po.invNo ? `<span class="tag">supplier invoice ${esc(po.invNo)}</span>` : ""}${po.source !== "Manual" ? `<span class="tag">${esc(po.source)}</span>` : ""}</div></div>
       <div class="act"><button class="btn" data-act="poPrint" data-id="${id}">⎙ Print PO</button><button class="btn" data-act="poMail" data-id="${id}">Email supplier</button><button class="btn" data-act="poCsv" data-id="${id}">Cin7 import file</button>
@@ -64,7 +66,7 @@ V.po = id => {
         ${po.status === "Draft" || po.status === "Sent" ? `<button class="btn pri" data-act="poNext" data-id="${id}">Mark ${PO_FLOW[i + 1].toLowerCase()} →</button>` : ""}</div></div>` +
     stages(PO_FLOW.map(s => [s, ""]), i) +
     (po.status === "Confirmed" ? `<div class="card"><h3>Ship it</h3><div class="tbar" style="margin:0"><select class="inp" id="poShip"><option value="">Choose a shipment…</option>${ships.map(s => `<option value="${s.id}">${esc(s.ref)} · ${esc(s.status)}${s.etd ? " · ETD " + fmtD(s.etd) : ""}</option>`).join("")}<option value="__new">+ New shipment</option></select><button class="btn pri" data-act="poToShip" data-id="${id}">Load in shipment</button></div></div>` : "") +
-    `<div class="grid g21"><div class="card"><h3>Lines${ed ? `<span class="r"><button class="btn sm gold" data-act="poVint" data-id="${id}">+ New vintage</button><button class="btn sm" data-act="poNewProd" data-id="${id}">+ New product</button></span>` : ""}</h3>
+    `<div class="grid g21"><div class="card"><h3>Lines${ed ? `<span class="r">${reading ? "" : `<button class="btn sm" data-act="poImport" data-id="${id}">⇪ Import a supplier invoice</button>`}<button class="btn sm gold" data-act="poVint" data-id="${id}">+ New vintage</button><button class="btn sm" data-act="poNewProd" data-id="${id}">+ New product</button></span>` : ""}</h3>
       <div class="twrap"><table class="t"><thead><tr><th>Wine</th><th class="n">Avail.</th><th class="n">/week</th><th class="n">Bottles</th><th class="n">Cases</th><th class="n">Unit cost (${cur})</th><th class="n">Total</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
       ${po.lines.map((l, j) => { const p = PM[l.sku]; return `<tr><td>${p ? plink(l.sku) : esc(l.desc || l.sku)}<div class="small muted">${esc(l.sku)}${p?.isNew ? " · " + badge("new product", "au") : ""}${l.desc && p && norm(l.desc) !== norm(p.name) ? ` · invoice: “${esc(l.desc.slice(0, 60))}”` : ""}</div></td>
         <td class="n">${num(p?.avail)}</td><td class="n">${p?.rate ? num(p.rate, 1) : ""}</td>
@@ -79,25 +81,30 @@ V.po = id => {
       <label>Supplier invoice no.<input value="${esc(po.invNo || "")}" data-in="poField" data-id="${id}" data-f="invNo"></label><label>Ready date<input type="date" value="${esc(po.ready || "")}" data-in="poField" data-id="${id}" data-f="ready"></label>
       <label class="full">Notes<textarea rows="3" data-in="poField" data-id="${id}" data-f="notes">${esc(po.notes || "")}</textarea></label></div></div>
       ${po.shipment ? `<div class="card"><h3>Shipment</h3><a href="#/shipment/${po.shipment}">${esc(SHIP.get(po.shipment)?.ref || "")}</a> · ${esc(SHIP.get(po.shipment)?.status || "")}</div>` : ""}
-      ${ed ? `<button class="btn danger sm" data-act="poDel" data-id="${id}">Delete PO</button>` : ""}</div></div>`;
+      ${ed ? `<button class="btn danger sm" data-act="poDel" data-id="${id}">Delete PO</button>` : ""}</div></div>` + (reading ? impBody() : "");
 };
 const poDocData = po => ({ title: "Purchase Order", no: po.id, date: po.date, toLabel: "Supplier", to: { name: po.supplier, addr: "" }, shipLabel: "Deliver to", shipTo: { name: CO.name, addr: CO.addr },
   meta: [["Incoterm", po.incoterm], ["Supplier invoice", po.invNo], ["Ready date", fmtD(po.ready)]], lines: po.lines.map(l => ({ sku: l.sku, name: pname(l.sku), qty: l.qty, price: l.cost })), currency: po.currency || "EUR", gst: 0, terms: "As agreed", conditions: po.notes });
 
 /* ---------- PO FROM A SUPPLIER INVOICE ---------- */
-const IMP = { supplier: "", invNo: "", date: "", currency: "EUR", text: "", file: "", lines: [], busy: false, note: "" };
+const IMP = { po: "", supplier: "", invNo: "", date: "", currency: "EUR", text: "", file: "", lines: [], busy: false, note: "" };
+const impReset = (po, supplier = "", currency = "EUR") => Object.assign(IMP, { po, supplier, invNo: "", date: "", currency, text: "", file: "", lines: [], note: "", src: null });
 V.poimport = () => {
+  if (IMP.po) impReset("");
+  return `<div class="crumb"><a href="#/purchasing">Purchase orders</a> › From a supplier invoice</div>` + ph("PO from a supplier invoice", "Drop the domain's invoice or proforma. Each line is matched to a Galiena SKU; a <b>new vintage</b> of a wine you already sell is recognised and created in one click; a brand-new wine opens a pre-filled product form.", "", "Buy & ship") + impBody();
+};
+/* the reader itself, used by the page above and by a draft PO */
+function impBody() {
   const L = IMP.lines, hasKey = !!settings.aiKey;
   const stat = l => l.sku && PM[l.sku] ? "ok" : l.vintOf ? "vint" : "new";
-  return `<div class="crumb"><a href="#/purchasing">Purchase orders</a> › From a supplier invoice</div>` + ph("PO from a supplier invoice", "Drop the domain's invoice or proforma. Each line is matched to a Galiena SKU; a <b>new vintage</b> of a wine you already sell is recognised and created in one click; a brand-new wine opens a pre-filled product form.", "", "Buy & ship") +
-  `<div class="grid g2"><div class="card"><h3>1 · The invoice<span class="r">${hasKey ? badge("Claude reads PDFs & photos", "g") : badge("offline: text, CSV, Excel, PDF text", "")}</span></h3>
+  return `<div class="grid g2"><div class="card"><h3>1 · The invoice<span class="r">${hasKey ? badge("Claude reads PDFs & photos", "g") : badge("offline: text, CSV, Excel, PDF text", "")}</span></h3>
       <label class="drop" id="dropZone"><input type="file" id="impFile" accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xlsx,.xls" style="display:none" data-in="impFile">
         <div style="font-size:26px">⇪</div><b>Drop the invoice here or click to choose</b><div class="small">${IMP.file ? "Loaded: " + esc(IMP.file) : "PDF, photo, Excel, CSV"}</div></label>
       <div class="small muted" style="margin:10px 0 6px">…or paste the lines (copy from the PDF or the email):</div>
       <textarea class="big" id="impText" style="min-height:130px" placeholder="Saint-Aubin 1er Cru En Remilly 2024   60   32,50   1 950,00">${esc(IMP.text)}</textarea>
       <div style="display:flex;gap:8px;margin-top:10px"><button class="btn pri" data-act="impRead" ${IMP.busy ? "disabled" : ""}>${IMP.busy ? "Reading…" : "Read invoice"}</button><button class="btn" data-act="impExample">Example (new vintage)</button><button class="btn ghost" data-act="impClear">Clear</button></div>
       ${IMP.note ? `<div class="notice info" style="margin:12px 0 0">${IMP.note}</div>` : ""}</div>
-    <div class="card"><h3>2 · Supplier</h3><div class="form"><label class="full">Domain / supplier<input id="impSup" data-pick="sup" autocomplete="off" value="${esc(IMP.supplier)}" data-in="impField" data-f="supplier"></label>
+    <div class="card"><h3>2 · Supplier</h3><div class="form"><label class="full">Domain / supplier<input id="impSup" data-pick="sup" autocomplete="off" value="${esc(IMP.supplier)}" data-in="impField" data-f="supplier" ${IMP.po ? "disabled" : ""}></label>
       <label>Supplier invoice no.<input id="impInv" value="${esc(IMP.invNo)}" data-in="impField" data-f="invNo"></label><label>Invoice date<input type="date" id="impDate" value="${esc(IMP.date)}" data-in="impField" data-f="date"></label>
       <label>Currency<select data-in="impField" data-f="currency">${["EUR", "SGD", "USD", "GBP", "CHF"].map(c => `<option ${IMP.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></label></div>
       ${L.length ? `<div class="grid g3" style="margin-top:14px">${kpi("Matched", L.filter(l => stat(l) === "ok").length, "existing SKUs")}${kpi("New vintages", L.filter(l => stat(l) === "vint").length, "1 click each")}${kpi("New wines", L.filter(l => stat(l) === "new").length, "form to fill")}</div>` : ""}</div></div>
@@ -109,8 +116,8 @@ V.poimport = () => {
       <td class="n"><input class="q" type="number" value="${l.qty}" data-in="impLine" data-i="${i}" data-f="qty"></td><td class="n"><input class="q w" type="number" step="0.01" value="${l.cost}" data-in="impLine" data-i="${i}" data-f="cost"></td>
       <td class="n">${num(l.qty * l.cost, 2)}</td><td><button class="btn sm danger" data-act="impDel" data-i="${i}">✕</button></td></tr>`; }).join("")}</tbody>
     <tfoot><tr><td colspan="2">Total</td><td class="n">${num(sum(L, l => l.qty))}</td><td></td><td class="n">${IMP.currency} ${num(sum(L, l => l.qty * l.cost), 2)}</td><td></td></tr></tfoot></table></div>
-    <div class="tbar" style="margin:14px 0 0"><span class="small muted">${L.filter(l => stat(l) !== "ok").length ? L.filter(l => stat(l) !== "ok").length + " line(s) still need a product — they will be skipped." : "All lines are matched."}</span><span class="sp"></span><button class="btn pri" data-act="impCreate">Create PO →</button></div></div>` : ""}`;
-};
+    <div class="tbar" style="margin:14px 0 0"><span class="small muted">${L.filter(l => stat(l) !== "ok").length ? L.filter(l => stat(l) !== "ok").length + " line(s) still need a product — they will be skipped." : "All lines are matched."}</span><span class="sp"></span><button class="btn pri" data-act="impCreate">${IMP.po ? "Add these lines to " + IMP.po : "Create PO →"}</button></div></div>` : ""}`;
+}
 const parseNum = s => { s = String(s).replace(/[\s  ']/g, ""); if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); else if (/^\d+(,\d{1,2})$/.test(s)) s = s.replace(",", "."); else s = s.replace(/,(?=\d{3}\b)/g, ""); return parseFloat(s); };
 function parseInvoiceText(text) {
   const out = [];
@@ -287,9 +294,10 @@ Object.assign(ACT, {
     const s = SHIP.get(sid); s.pos = [...new Set([...(s.pos || []), po.id])]; SHIP.upsert(s); po.shipment = sid; po.status = "Shipped"; PO.upsert(po); location.hash = "#/shipment/" + sid; },
   poVint(el) { const id = el.dataset.id; modal("New vintage on this PO", `<div class="form"><label class="full">Wine you already sell<input id="pvW" data-pick="wine" autocomplete="off" placeholder="e.g. producer, village, vineyard"></label><label>New vintage<input id="pvV" value="${+ASOF.slice(0, 4) - 2}"></label><label>Bottles<input id="pvQ" type="number" value="12"></label></div>`,
     `<button class="btn" data-act="closeModal">Cancel</button><button class="btn gold" data-act="poVintGo" data-id="${id}">Create & add</button>`); },
-  poVintGo(el) { const po = PO.get(el.dataset.id); const base = skuFromInput($("#pvW").value); if (!base) { toast("Choose a wine"); return; } const v = $("#pvV").value.trim(); if (!/^\d{4}$/.test(v)) { toast("Vintage = 4 digits"); return; }
+  poVintGo(el) { let po = PO.get(el.dataset.id); const base = skuFromInput($("#pvW").value); if (!base) { toast("Choose a wine"); return; } const v = $("#pvV").value.trim(); if (!/^\d{4}$/.test(v)) { toast("Vintage = 4 digits"); return; }
     const ex = products.find(p => p.brand === PM[base].brand && norm(p.name.replace(/\b(19|20)\d{2}\b/g, "")) === norm(PM[base].name.replace(/\b(19|20)\d{2}\b/g, "")) && String(p.vint).slice(-2) === v.slice(-2));
-    const p = ex || addProduct(nextVintage(PM[base], v)); po.lines.push({ sku: p.sku, qty: clampField("qty", $("#pvQ").value) || 12, cost: +(PM[base].cost || 0).toFixed(2) }); PO.upsert(po); datalists(); closeModal(); toast(ex ? "Vintage already exists — added" : "New product " + p.sku + " created and added"); rerender(); },
+    const p = ex || addProduct(nextVintage(PM[base], v)); const from = !po;
+    po ||= PO.all().find(x => x.status === "Draft" && x.supplier === p.brand) || newPO(p.brand); po.lines.push({ sku: p.sku, qty: clampField("qty", $("#pvQ").value) || 12, cost: +(PM[base].cost || 0).toFixed(2) }); PO.upsert(po); closeModal(); toast(ex ? "Vintage already exists — added" : "New product " + p.sku + " created and added"); if (from) location.hash = "#/po/" + po.id; else rerender(); },
   poNewProd(el) { const id = el.dataset.id; PROD_CB.fn = p => { const po = PO.get(id); po.lines.push({ sku: p.sku, qty: caseSizeOf(p), cost: p.cost || 0 }); PO.upsert(po); rerender(); }; prodModal({ brand: PO.get(id).supplier }); },
   /* invoice import */
   impExample() { const d = products.filter(p => p.brand && !isAlloc(p) && p.isWine && /^\d{4}$/.test(p.vint)).sort(by(p => p.rate, -1)); const dom = d[0].brand; const ws = d.filter(p => p.brand === dom).slice(0, 4);
@@ -297,7 +305,8 @@ Object.assign(ACT, {
     IMP.text = `${dom.toUpperCase()} — FACTURE PRO FORMA F-2026-1187\nDésignation  Qté  P.U. HT  Total HT\n` + ws.map((p, i) => { const v = i < 2 ? +p.vint + 1 : +p.vint; const q = [60, 36, 24, 12][i]; const pu = Math.max(8, +(p.cost * (i < 2 ? 1.04 : 1)).toFixed(2));
       return `${p.name.replace(/\b(19|20)\d{2}\b/, v)}   ${q}   ${String(pu.toFixed(2)).replace(".", ",")}   ${String((q * pu).toFixed(2)).replace(".", ",")}`; }).join("\n") + `\nTransport  1  180,00  180,00\nTotal HT  ...`;
     IMP.lines = []; IMP.note = ""; rerender(); },
-  impClear() { Object.assign(IMP, { supplier: "", invNo: "", date: "", currency: "EUR", text: "", file: "", lines: [], note: "", src: null }); rerender(); },
+  impClear() { const po = IMP.po && PO.get(IMP.po); impReset(po ? po.id : "", po ? po.supplier : "", po ? po.currency : "EUR"); rerender(); },
+  poImport(el) { const po = PO.get(el.dataset.id); impReset(po.id, po.supplier, po.currency || "EUR"); rerender(); setTimeout(() => $("#dropZone")?.scrollIntoView({ block: "center" }), 0); },
   async impRead() { IMP.text = $("#impText").value; IMP.supplier = $("#impSup").value; IMP.busy = true; IMP.note = ""; rerender();
     try { let r;
       if (IMP.src && settings.aiKey) { r = await claudeInvoice(IMP.src); }
@@ -309,11 +318,16 @@ Object.assign(ACT, {
     } catch (e) { IMP.note = `<span class="red">Could not read it: ${esc(e.message || e)}</span>`; }
     IMP.busy = false; rerender(); },
   impDel(el) { IMP.lines.splice(+el.dataset.i, 1); rerender(); },
-  impVint(el) { const l = IMP.lines[+el.dataset.i]; const p = addProduct(Object.assign(nextVintage(PM[l.vintOf], l.vint), { cost: l.cost || PM[l.vintOf].cost })); l.sku = p.sku; l.vintOf = ""; l.conf = 1; datalists(); toast("Created " + p.sku); rerender(); },
-  impAllVint() { let n = 0; IMP.lines.filter(l => l.vintOf).forEach(l => { const p = addProduct(Object.assign(nextVintage(PM[l.vintOf], l.vint), { cost: l.cost || PM[l.vintOf].cost })); l.sku = p.sku; l.vintOf = ""; l.conf = 1; n++; }); datalists(); toast(n + " new vintages created"); rerender(); },
+  impVint(el) { const l = IMP.lines[+el.dataset.i]; const p = addProduct(Object.assign(nextVintage(PM[l.vintOf], l.vint), { cost: l.cost || PM[l.vintOf].cost })); l.sku = p.sku; l.vintOf = ""; l.conf = 1; toast("Created " + p.sku); rerender(); },
+  impAllVint() { let n = 0; IMP.lines.filter(l => l.vintOf).forEach(l => { const p = addProduct(Object.assign(nextVintage(PM[l.vintOf], l.vint), { cost: l.cost || PM[l.vintOf].cost })); l.sku = p.sku; l.vintOf = ""; l.conf = 1; n++; }); toast(n + " new vintages created"); rerender(); },
   impNew(el) { const i = +el.dataset.i, l = IMP.lines[i]; PROD_CB.fn = p => { IMP.lines[i].sku = p.sku; IMP.lines[i].vintOf = ""; IMP.lines[i].conf = 1; rerender(); };
     if (l.vintOf) prodModal(Object.assign(nextVintage(PM[l.vintOf], l.vint), { cost: l.cost })); else prodModal({ name: l.desc + (l.vint && !l.desc.includes(l.vint) ? " " + l.vint : ""), brand: IMP.supplier, vint: l.vint, cost: l.cost, ws: +(l.cost * 2.2).toFixed(0) || "" }); },
   impCreate() { const ok = IMP.lines.filter(l => l.sku && PM[l.sku]); if (!ok.length) { toast("No matched line"); return; } const sup = $("#impSup").value.trim() || IMP.supplier || PM[ok[0].sku].brand;
+    const into = IMP.po && PO.get(IMP.po);
+    if (into) { const empty = !into.lines.length; if (empty) into.currency = IMP.currency;
+      into.lines.push(...ok.map(l => ({ sku: l.sku, qty: +l.qty, cost: +l.cost, desc: l.desc }))); into.invNo = IMP.invNo || into.invNo; into.source = "Supplier invoice" + (IMP.file ? " · " + IMP.file : "");
+      PO.upsert(into); const other = !empty && IMP.currency !== into.currency; impReset("");
+      toast(other ? `Lines added — the invoice is in another currency than ${into.id} (${into.currency}): check the costs` : "Lines added to " + into.id); rerender(); return; }
     const po = newPO(sup, { invNo: IMP.invNo, currency: IMP.currency, source: "Supplier invoice" + (IMP.file ? " · " + IMP.file : ""), lines: ok.map(l => ({ sku: l.sku, qty: +l.qty, cost: +l.cost, desc: l.desc })) });
     Object.assign(IMP, { supplier: "", invNo: "", date: "", text: "", file: "", lines: [], note: "", src: null }); toast(po.id + " created"); location.hash = "#/po/" + po.id; },
   /* shipments */
