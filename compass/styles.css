@@ -288,7 +288,7 @@ img.ph{object-fit:cover;background:#fff}img.ph.logo,img.ph.wine{object-fit:conta
 label .badge{margin-left:4px;vertical-align:1px}
 /* laptop widths: forms and wide tables stay inside the page */
 .form label{min-width:0}
-@media(max-width:1400px){.t th{white-space:normal;letter-spacing:.02em;vertical-align:bottom}.t td,.t th{padding-left:6px;padding-right:6px}.t td.wide{min-width:170px}}
+@media(max-width:1600px){.t th{white-space:normal;letter-spacing:.02em;vertical-align:bottom}.t td,.t th{padding-left:6px;padding-right:6px}.t td.wide{min-width:170px}}
 @media(max-width:1400px){.t td select.inp,.t td input.inp{padding:6px;max-width:170px}.t td input.inp{min-width:90px!important}.t td input.q.w{width:70px}.t td .btn.sm{padding-left:7px;padding-right:7px}}
 @media(max-width:1400px){.t.dense th{font-size:10.5px;letter-spacing:0;padding-left:3px;padding-right:3px}.t.dense td{padding-left:3px;padding-right:3px;font-size:12.5px}.t.dense td select.inp,.t.dense td input.inp{padding:5px 3px;max-width:120px}.t.dense td input.inp{min-width:44px!important}.t.dense td input.q.w{width:60px}.t.dense td textarea.inp{width:190px!important}.t.dense td[style*="min-width:250px"]{min-width:180px!important}}
 @media(max-width:1400px){.tabs a{padding-left:10px;padding-right:10px}}
@@ -348,3 +348,5 @@ label .badge{margin-left:4px;vertical-align:1px}
 @media print{@page{size:A4}}
 .grid>*{min-width:0}
 .docwrap .doc{max-width:none;overflow:visible}
+.flt label:has(input[type=date]){grid-column:span 2}
+.pick{overflow-x:hidden}

@@ -81,7 +81,7 @@ document.addEventListener("keydown", e => {
   if (!PKS.box) { if (e.key === "ArrowDown") { e.preventDefault(); pickOpen(e.target); } return; }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = PKS.items.length || 1; PKS.i = PKS.i < 0 ? (e.key === "ArrowDown" ? 0 : n - 1) : (PKS.i + (e.key === "ArrowDown" ? 1 : -1) + n) % n; $$("[data-i]", PKS.box).forEach((d, i) => d.classList.toggle("cur", i === PKS.i)); $(".cur", PKS.box)?.scrollIntoView({ block: "nearest" }); }
   else if (e.key === "Enter") { if (PKS.i < 0) { pickClose(); return; } e.preventDefault(); e.stopPropagation(); pickChoose(PKS.i); }
-  else if (e.key === "Escape") { e.stopPropagation(); pickClose(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); pickClose(); }
   else if (e.key === "Tab") pickClose();
 }, true);
 document.addEventListener("focusout", e => {

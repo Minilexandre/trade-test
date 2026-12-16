@@ -66,6 +66,7 @@ V.po = id => {
         ${po.status === "Draft" || po.status === "Sent" ? `<button class="btn pri" data-act="poNext" data-id="${id}">Mark ${PO_FLOW[i + 1].toLowerCase()} →</button>` : ""}</div></div>` +
     stages(PO_FLOW.map(s => [s, ""]), i) +
     (po.status === "Confirmed" ? `<div class="card"><h3>Ship it</h3><div class="tbar" style="margin:0"><select class="inp" id="poShip"><option value="">Choose a shipment…</option>${ships.map(s => `<option value="${s.id}">${esc(s.ref)} · ${esc(s.status)}${s.etd ? " · ETD " + fmtD(s.etd) : ""}</option>`).join("")}<option value="__new">+ New shipment</option></select><button class="btn pri" data-act="poToShip" data-id="${id}">Load in shipment</button></div></div>` : "") +
+    (reading ? impBody() : "") +
     `<div class="grid g21"><div class="card"><h3>Lines${ed ? `<span class="r">${reading ? "" : `<button class="btn sm" data-act="poImport" data-id="${id}">⇪ Import a supplier invoice</button>`}<button class="btn sm gold" data-act="poVint" data-id="${id}">+ New vintage</button><button class="btn sm" data-act="poNewProd" data-id="${id}">+ New product</button></span>` : ""}</h3>
       <div class="twrap"><table class="t"><thead><tr><th>Wine</th><th class="n">Avail.</th><th class="n">/week</th><th class="n">Bottles</th><th class="n">Cases</th><th class="n">Unit cost (${cur})</th><th class="n">Total</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
       ${po.lines.map((l, j) => { const p = PM[l.sku]; return `<tr><td>${p ? plink(l.sku) : esc(l.desc || l.sku)}<div class="small muted">${esc(l.sku)}${p?.isNew ? " · " + badge("new product", "au") : ""}${l.desc && p && norm(l.desc) !== norm(p.name) ? ` · invoice: “${esc(l.desc.slice(0, 60))}”` : ""}</div></td>
@@ -81,7 +82,7 @@ V.po = id => {
       <label>Supplier invoice no.<input value="${esc(po.invNo || "")}" data-in="poField" data-id="${id}" data-f="invNo"></label><label>Ready date<input type="date" value="${esc(po.ready || "")}" data-in="poField" data-id="${id}" data-f="ready"></label>
       <label class="full">Notes<textarea rows="3" data-in="poField" data-id="${id}" data-f="notes">${esc(po.notes || "")}</textarea></label></div></div>
       ${po.shipment ? `<div class="card"><h3>Shipment</h3><a href="#/shipment/${po.shipment}">${esc(SHIP.get(po.shipment)?.ref || "")}</a> · ${esc(SHIP.get(po.shipment)?.status || "")}</div>` : ""}
-      ${ed ? `<button class="btn danger sm" data-act="poDel" data-id="${id}">Delete PO</button>` : ""}</div></div>` + (reading ? impBody() : "");
+      ${ed ? `<button class="btn danger sm" data-act="poDel" data-id="${id}">Delete PO</button>` : ""}</div></div>`;
 };
 const poDocData = po => ({ title: "Purchase Order", no: po.id, date: po.date, toLabel: "Supplier", to: { name: po.supplier, addr: "" }, shipLabel: "Deliver to", shipTo: { name: CO.name, addr: CO.addr },
   meta: [["Incoterm", po.incoterm], ["Supplier invoice", po.invNo], ["Ready date", fmtD(po.ready)]], lines: po.lines.map(l => ({ sku: l.sku, name: pname(l.sku), qty: l.qty, price: l.cost })), currency: po.currency || "EUR", gst: 0, terms: "As agreed", conditions: po.notes });
@@ -164,7 +165,7 @@ async function readInvoiceFile(f) {
     if (ext === "txt" || /\t/.test(t)) return { text: t };
     return { text: /;/.test(t) ? t.replace(/;/g, "  ") : t.replace(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/g, "  ").replace(/"/g, "") }; }
   if (["xlsx", "xls"].includes(ext)) { const XLSX = await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs"); const wb = XLSX.read(await f.arrayBuffer());
-    return { text: wb.SheetNames.map(n => XLSX.utils.sheet_to_csv(wb.Sheets[n], { FS: "\t" })).join("\n") }; }
+    return { text: wb.SheetNames.flatMap(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false }).map(r => r.join("\t"))).join("\n") }; }
   const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); });
   if (settings.aiKey) return { b64, media: ext === "pdf" ? "application/pdf" : f.type || "image/jpeg" };
   if (ext === "pdf") { const pdfjs = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs"); pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs";
