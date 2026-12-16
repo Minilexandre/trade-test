@@ -3,7 +3,7 @@
    and is kept in memory only. build.py copies this file to web/compass/online.js. Nothing here talks to the real Cin7. */
 "use strict";
 (() => {
-  const URL_ = "https://duecmtzeiafffrzvrwgo.supabase.co", KEY = "sb_publishable_dBBY55xULrzdruhtNSw7Kw_wN0xAK57", SCRIPTS = ["js/core.js", "js/pick.js", "js/list.js", "js/pdf.js", "js/sales.js", "js/customers.js", "js/stock.js", "js/buy.js", "js/ops.js", "js/pay.js", "js/boot.js", "js/b2b.js", "js/b2b-offers.js", "js/b2b-docs.js", "js/b2b-customer.js"], VER = "93476282";
+  const URL_ = "https://duecmtzeiafffrzvrwgo.supabase.co", KEY = "sb_publishable_dBBY55xULrzdruhtNSw7Kw_wN0xAK57", SCRIPTS = ["js/core.js", "js/pick.js", "js/list.js", "js/pdf.js", "js/sales.js", "js/customers.js", "js/stock.js", "js/buy.js", "js/ops.js", "js/pay.js", "js/boot.js", "js/b2b.js", "js/b2b-offers.js", "js/b2b-docs.js", "js/b2b-customer.js"], VER = "96592519";
   const SES = "compass_online_session", AIKEY = "compass_online_ai";
   const LWW = k => /^g3_b2b_(pub|profiles|sent_)/.test(k); /* sync bookkeeping: the last writer wins */
   const $id = id => document.getElementById(id);

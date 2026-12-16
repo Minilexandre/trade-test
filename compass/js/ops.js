@@ -3,41 +3,51 @@
 
 /* ---------- WAREHOUSE DISPATCH ---------- */
 const whQueue = () => allRows().filter(r => r.open && !DISP.get(r.id)?.batch);
+const WH_INIT = { stock: "ready" };
+const bottles = r => sum(r.lines, l => l.qty);
+const whDefs = rows => { const uniq = g => [...new Set(rows.map(g).filter(Boolean))].sort();
+  return [{ k: "q", l: "Search", type: "text", pick: "cust", ph: "Order or customer…", get: r => r.no + " " + r.customer },
+    { k: "stock", l: "Stock", type: "sel", opts: [["ready", "Ready to pick"], ["na", "Waiting for stock"]], get: r => r.ful === "NOT AVAILABLE" ? "na" : "ready" },
+    { k: "loc", l: "From", type: "sel", opts: uniq(r => r.loc), get: r => r.loc }, { k: "rep", l: "Rep", type: "sel", opts: uniq(r => r.rep), get: r => r.rep },
+    { k: "reqBy", l: "Required", type: "date", get: r => r.reqBy || r.date }, { k: "btl", l: "Bottles", type: "range", get: bottles }]; };
+const WH_VIEWS = [{ n: "Ready to pick", flt: { stock: "ready" } }, { n: "Waiting for stock", flt: { stock: "na" } }, { n: "All open", flt: { stock: "" } }];
+const batchDefs = rows => [{ k: "q", l: "Search", type: "text", pick: "cust", ph: "Batch, order or customer…", get: b => [b.id, ...b.sos.map(s => { const r = rowById(s); return r ? r.no + " " + r.customer : s; })].join(" ") },
+  { k: "status", l: "Status", type: "sel", opts: ["Sent", "Picked", "Delivered"], get: b => b.status }, { k: "wh", l: "Warehouse", type: "sel", opts: LOCS, get: b => b.wh },
+  { k: "date", l: "Sent", type: "date", get: b => b.date }, { k: "deliver", l: "Delivery", type: "date", get: b => b.deliver }];
+const BATCH_VIEWS = [{ n: "All batches", flt: {} }, { n: "Sent", flt: { status: "Sent" } }, { n: "Picked", flt: { status: "Picked" } }];
 V.warehouse = () => {
-  const u = ui("wh", { tab: "queue", f: "ready", loc: "" }); const sel = u.sel ||= {};
-  const base = whQueue(); const F = { ready: r => r.ful !== "NOT AVAILABLE", na: r => r.ful === "NOT AVAILABLE", all: () => true };
-  let q = base.filter(F[u.f] || F.all); if (u.loc) q = q.filter(r => r.loc === u.loc);
-  const n = Object.keys(sel).filter(k => sel[k]).length, batches = BATCH.all();
-  return ph("Warehouse dispatch", "Admins tick the open orders, send <b>one consolidated pick list</b> to the warehouse (email, print or copy), then follow each batch until it is delivered. Orders created here move to <i>With warehouse</i>, then <i>Delivered</i>.",
-    `<button class="btn pri" data-act="whSend" ${n ? "" : "disabled"}>⇪ Send ${n || ""} to warehouse</button>`, "Operations") +
-  `<div class="grid g4 mb">${kpi("Ready to pick", base.filter(F.ready).length, num(sum(base.filter(F.ready), r => sum(r.lines, l => l.qty))) + " bottles", "", "dark")}${kpi("Waiting for stock", base.filter(F.na).length, "Cin7: not available")}
-    ${kpi("Batches in progress", batches.filter(b => b.status !== "Delivered").length, "")}${kpi("Delivered", batches.filter(b => b.status === "Delivered").length, "batches")}</div>` +
-  tabs("wh", [["queue", "To send", base.length], ["batches", "Batches", batches.length]]) +
-  (u.tab === "queue" ? `<div class="tbar">${chips("wh", "f", [["ready", "Ready to pick", base.filter(F.ready).length], ["na", "Waiting for stock", base.filter(F.na).length], ["all", "All open", base.length]])}<span class="sp"></span>
-      <select data-in="uiSet" data-v="wh" data-key="loc"><option value="">All locations</option>${[...new Set(base.map(r => r.loc).filter(Boolean))].sort().map(l => `<option ${u.loc === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-      <span class="chip" data-act="whSelAll">Select all</span>${n ? `<span class="chip" data-act="whSelNone">Clear (${n})</span>` : ""}</div><div class="card">` +
-    table("wh", [
-      { k: "sel", l: "", sort: false, f: r => `<span class="chk ${sel[r.id] ? "on" : ""}" data-act="selWh" data-id="${esc(r.id)}">${sel[r.id] ? "✓" : ""}</span>` },
-      { k: "no", l: "Order", f: r => `<b>${dlink(r)}</b>${r.src === "here" ? " " + badge("here", "au") : ""}` },
-      { k: "reqBy", l: "Required", s: r => r.reqBy || r.date, f: r => r.reqBy ? `<span class="${r.reqBy < ASOF ? "red" : ""}">${fmtD(r.reqBy)}</span>` : `<span class="muted">ordered ${fmtD(r.date)}</span>` },
-      { k: "customer", l: "Customer", f: r => clink(r.customer) + `<div class="small muted">${esc((CM[r.customer]?.prof?.addresses?.[0]?.addr || CM[r.customer]?.addr || "").slice(0, 60))}</div>` },
-      { k: "loc", l: "From" }, { k: "rep", l: "Rep" }, { k: "btl", l: "Bottles", n: 1, s: r => sum(r.lines, l => l.qty), f: r => r.lines.length ? num(sum(r.lines, l => l.qty)) : `<span class="muted">?</span>` },
-      { k: "ful", l: "Stock", f: r => fulBadge(r.ful) }, { k: "total", l: "Value", n: 1, f: r => money(r.total) }], q, { sort: "reqBy", dir: 1, empty: "Nothing waiting — all open orders are with the warehouse." }) + "</div>"
-  : `<div class="card">` + table("batches", [
+  const u = ui("wh", { tab: "queue" }); const sel = u.sel ||= {};
+  const base = whQueue(), batches = BATCH.all();
+  const n = Object.keys(sel).filter(k => sel[k]).length;
+  let body;
+  if (u.tab === "queue") { const defs = whDefs(base), q = listFilter("wh", defs, base, WH_INIT);
+    body = listBar("wh", defs, WH_VIEWS, WH_INIT) + `<div class="tbar"><span class="small muted">${plural(q.length, "order")} · ${num(sum(q, bottles))} bottles</span><span class="sp"></span><span class="chip" data-act="whSelAll">Select all</span>${n ? `<span class="chip" data-act="whSelNone">Unselect (${n})</span>` : ""}</div><div class="card">` +
+      table("wh", listCols("wh", [
+        { k: "sel", l: "", name: "Selection", sort: false, f: r => `<span class="chk ${sel[r.id] ? "on" : ""}" data-act="selWh" data-id="${esc(r.id)}">${sel[r.id] ? "✓" : ""}</span>` },
+        { k: "no", l: "Order", f: r => `<b>${dlink(r)}</b>${r.src === "here" ? " " + badge("here", "au") : ""}` },
+        { k: "reqBy", l: "Required", s: r => r.reqBy || r.date, f: r => r.reqBy ? `<span class="${r.reqBy < ASOF ? "red" : ""}">${fmtD(r.reqBy)}</span>` : `<span class="muted">ordered ${fmtD(r.date)}</span>` },
+        { k: "customer", l: "Customer", f: r => clink(r.customer) + `<div class="small muted">${esc((r.doc?.shipTo || CM[r.customer]?.prof?.addresses?.[0]?.addr || CM[r.customer]?.addr || "").slice(0, 60))}</div>` },
+        { k: "loc", l: "From" }, { k: "rep", l: "Rep" }, { k: "btl", l: "Bottles", n: 1, s: bottles, f: r => r.lines.length ? num(bottles(r)) : `<span class="muted">?</span>` },
+        { k: "ful", l: "Stock", f: r => fulBadge(r.ful) }, { k: "total", l: "Value", n: 1, f: r => money(r.total) }]), q, { sort: "reqBy", dir: 1, empty: base.length ? "No open order matches these filters." : "Nothing waiting — all open orders are with the warehouse." }) + "</div>";
+  } else { const defs = batchDefs(batches), list = listFilter("batches", defs, batches);
+    body = listBar("batches", defs, BATCH_VIEWS) + `<div class="card">` + table("batches", listCols("batches", [
       { k: "id", l: "Batch", f: b => `<b>${b.id}</b><div class="small muted">by ${esc(b.by || "")}</div>` }, { k: "date", l: "Sent", f: b => fmtD(b.date) }, { k: "deliver", l: "Delivery", f: b => fmtD(b.deliver) },
       { k: "wh", l: "Warehouse" }, { k: "sos", l: "Orders", f: b => b.sos.map(s => { const r = rowById(s); return r ? dlink(r) : esc(s); }).join(", ") },
       { k: "status", l: "Status", f: b => badge(b.status, b.status === "Delivered" ? "g" : b.status === "Picked" ? "a" : "b") },
-      { k: "a", l: "", sort: false, f: b => `${b.status === "Sent" ? `<button class="btn sm" data-act="batchSet" data-id="${b.id}" data-s="Picked">Picked</button>` : ""}${b.status !== "Delivered" ? ` <button class="btn sm pri" data-act="batchSet" data-id="${b.id}" data-s="Delivered">Delivered</button>` : ""} <button class="btn sm" data-act="batchView" data-id="${b.id}">Pick list</button>` }],
-      batches, { sort: "date", dir: -1, empty: "No batch sent yet." }) + "</div>");
+      { k: "a", l: "", name: "Actions", sort: false, f: b => `${b.status === "Sent" ? `<button class="btn sm" data-act="batchSet" data-id="${b.id}" data-s="Picked">Picked</button>` : ""}${b.status !== "Delivered" ? ` <button class="btn sm pri" data-act="batchSet" data-id="${b.id}" data-s="Delivered">Delivered</button>` : ""} <button class="btn sm" data-act="batchView" data-id="${b.id}">Pick list</button>` }]),
+      list, { sort: "date", dir: -1, empty: batches.length ? "No batch matches these filters." : "No batch sent yet." }) + "</div>"; }
+  return ph("Warehouse dispatch", "Admins tick the open orders, send <b>one consolidated pick list</b> to the warehouse (email, print or copy), then follow each batch until it is delivered. Orders created here move to <i>With warehouse</i>, then <i>Delivered</i>.",
+    `<button class="btn pri" data-act="whSend" ${n ? "" : "disabled"}>⇪ Send ${n || ""} to warehouse</button>`, "Operations") +
+    tabs("wh", [["queue", "To send", base.length], ["batches", "Batches", batches.length]]) + body;
 };
 function pickList(ids, wh, deliver, note) {
   const orders = ids.map(rowById).filter(Boolean); const agg = {};
   orders.forEach(o => o.lines.forEach(l => { (agg[l.sku] ||= { sku: l.sku, qty: 0 }).qty += l.qty; }));
   const pl = Object.values(agg).sort(by(x => pname(x.sku), 1)); const missing = orders.filter(o => !o.lines.length);
-  const addr = c => CM[c]?.prof?.addresses?.[0]?.addr || CM[c]?.addr || "";
+  const addr = o => o.doc?.shipTo || CM[o.customer]?.prof?.addresses?.[0]?.addr || CM[o.customer]?.addr || "";
   const txt = `PICK LIST — ${plural(orders.length, "order")} · from ${wh} · delivery ${fmtD(deliver)}\n${note ? "Note: " + note + "\n" : ""}\n1) PICK (all orders together)\n` +
     (pl.map(x => `[ ] ${String(x.qty).padStart(4)} × ${pname(x.sku)}  (${x.sku})`).join("\n") || "(no line detail)") +
-    `\n\n2) DELIVERIES\n` + orders.map(o => `■ ${o.no} — ${o.customer}${o.ref ? " · ref " + o.ref : ""}\n   ${addr(o.customer)}${CM[o.customer]?.prof?.delivery ? "\n   ⚑ " + CM[o.customer].prof.delivery : ""}\n` +
+    `\n\n2) DELIVERIES\n` + orders.map(o => `■ ${o.no} — ${o.customer}${o.ref ? " · ref " + o.ref : ""}\n   ${addr(o)}${CM[o.customer]?.prof?.delivery ? "\n   ⚑ " + CM[o.customer].prof.delivery : ""}\n` +
       (o.lines.length ? o.lines.map(l => `   ${String(l.qty).padStart(4)} × ${pname(l.sku)}`).join("\n") : "   (lines: see Cin7)")).join("\n\n") +
     (missing.length ? `\n\n⚠ No line detail for ${missing.map(o => o.no).join(", ")} — check them in Cin7.` : "") + `\n\nSent by ${settings.me} · Compass`;
   return { orders, pl, txt };
@@ -53,30 +63,37 @@ function whSendModal(ids) {
 }
 
 /* ---------- ACCOUNTING · QBO ---------- */
+const invAge = r => dayDiff(r.date, ASOF);
+const acctState = r => !r.invoiced ? "notinv" : r.paid ? "paid" : "unpaid";
+const acctDefs = rows => { const uniq = g => [...new Set(rows.map(g).filter(Boolean))].sort();
+  return [{ k: "q", l: "Search", type: "text", pick: "cust", ph: "Order, invoice, customer…", get: r => r.no + " " + (r.invNo || "") + " " + r.customer },
+    { k: "state", l: "Invoice", type: "sel", opts: [["unpaid", "Unpaid"], ["notinv", "Not invoiced"], ["inv", "All invoiced"]], get: acctState, match: (r, v) => v === "inv" ? r.invoiced : acctState(r) === v },
+    { k: "rep", l: "Rep", type: "sel", opts: [...new Set(uniq(r => r.rep).concat(settings.me))], get: r => r.rep },
+    { k: "customer", l: "Customer", type: "pick", pick: "cust", get: r => r.customer, match: (r, v) => hasWords(r.customer, v) },
+    { k: "date", l: "Date", type: "date", get: r => r.date }, { k: "age", l: "Age (days)", type: "range", get: invAge }, { k: "total", l: "Amount", type: "range", get: r => r.total }]; };
 V.accounting = () => {
   setTimeout(() => { const a = $("#page .ph .act"); if (a && !a.querySelector(".payimp")) a.insertAdjacentHTML("afterbegin", `<a class="btn gold payimp" href="#/payimport">⇪ Import payments</a>`); }, 0);
-  const u = ui("acct", { tab: "inv", f: "unpaid", rep: settings.role === "sales" ? settings.me : "" });
-  let rows0 = allRows().filter(r => r.kind === "order" && !r.void); if (u.rep) rows0 = rows0.filter(r => r.rep === u.rep);
-  const inv = rows0.filter(r => r.invoiced), unpaid = inv.filter(r => !r.paid), notInv = rows0.filter(r => !r.invoiced && (r.ful === "FULFILLED" || r.src === "here"));
-  const age = r => dayDiff(r.date, ASOF);
-  const bucket = r => { const a = age(r); return a <= 30 ? "0–30 days" : a <= 60 ? "31–60 days" : a <= 90 ? "61–90 days" : "Over 90 days"; };
-  const rows = u.f === "unpaid" ? unpaid : u.f === "notinv" ? notInv : inv;
+  const u = ui("acct", { tab: "inv" }), init = { state: "unpaid", rep: settings.role === "sales" ? settings.me : "" };
+  const rows0 = allRows().filter(r => r.kind === "order" && !r.void && (r.invoiced || r.ful === "FULFILLED" || r.src === "here"));
+  const defs = acctDefs(rows0), list = listFilter("acct", defs, rows0, init), rep = listState("acct", init).flt.rep || "";
+  const unpaid = rows0.filter(r => acctState(r) === "unpaid" && (!rep || r.rep === rep));
+  const bucket = r => { const a = invAge(r); return a <= 30 ? "0–30 days" : a <= 60 ? "31–60 days" : a <= 90 ? "61–90 days" : "Over 90 days"; };
   const B = ["0–30 days", "31–60 days", "61–90 days", "Over 90 days"].map(b => [b, sum(unpaid.filter(r => bucket(r) === b), r => r.due)]);
-  const dueC = customers.filter(c => custDue(c.name) > 0 && (!u.rep || custRep(c.name) === u.rep)).sort(by(c => custDue(c.name), -1));
+  const dueC = customers.filter(c => custDue(c.name) > 0 && (!rep || custRep(c.name) === rep)).sort(by(c => custDue(c.name), -1));
+  const due = r => r.invoiced && !r.paid;
+  const views = [{ n: "Unpaid", flt: { state: "unpaid" } }, { n: "Over 30 days", flt: { state: "unpaid", age_from: "31" } }, { n: "Not invoiced", flt: { state: "notinv" } }, { n: "All invoiced", flt: { state: "inv" } }];
   return ph("Accounting · QuickBooks", "Receivables as accounting sees them, without a QuickBooks login. Cin7 Core sends every invoice and payment to QuickBooks Online; this page reads the invoice and payment status Cin7 holds for November – December, plus invoices created here.",
     `<a class="btn" target="_blank" rel="noopener" href="https://qbo.intuit.com/">Open QuickBooks ↗</a><button class="btn" data-act="acctCsv">Export for accounting</button>`, "Operations") +
-  `<div class="tbar"><select data-in="uiSet" data-v="acct" data-key="rep"><option value="">All reps</option>${REPS.map(r => `<option ${u.rep === r ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></div>
-  <div class="grid g4 mb">${kpi("Balance due", money(sum(dueC, c => custDue(c.name))), plural(dueC.length, "customer"), "", "dark")}${kpi("Unpaid invoices", unpaid.length, money(sum(unpaid, r => r.due)))}
-    ${kpi("Over 30 days", money(sum(unpaid.filter(r => age(r) > 30), r => r.due)), unpaid.filter(r => age(r) > 30).length + " invoices")}${kpi("Not invoiced yet", notInv.length, "check before month-end")}</div>
-  ${tabs("acct", [["inv", "Invoices", unpaid.length], ["age", "Ageing & balances"], ["qbo", "QuickBooks"]])}` +
-    (u.tab === "age" ? `<div class="grid g2"><div class="card"><h3>Ageing of unpaid invoices</h3>${B.map(([b, v]) => `<div style="margin-bottom:10px"><div style="display:flex"><span style="flex:1">${b}</span><b>${money(v)}</b></div><div class="bar ${b === "Over 90 days" ? "r" : b === "61–90 days" ? "a" : ""}"><i style="width:${Math.min(100, v / Math.max(1, ...B.map(x => x[1])) * 100)}%"></i></div></div>`).join("")}</div>
+  tabs("acct", [["inv", "Invoices", unpaid.length], ["age", "Ageing & balances"], ["qbo", "QuickBooks"]]) +
+    (u.tab === "age" ? `<div class="tbar"><select data-in="lf" data-v="acct" data-key="rep"><option value="">All reps</option>${REPS.map(r => `<option ${rep === r ? "selected" : ""}>${esc(r)}</option>`).join("")}</select><span class="small muted">Balance due ${money(sum(dueC, c => custDue(c.name)))} · ${plural(dueC.length, "customer")}</span></div>
+    <div class="grid g2"><div class="card"><h3>Ageing of unpaid invoices</h3>${B.map(([b, v]) => `<div style="margin-bottom:10px"><div style="display:flex"><span style="flex:1">${b}</span><b>${money(v)}</b></div><div class="bar ${b === "Over 90 days" ? "r" : b === "61–90 days" ? "a" : ""}"><i style="width:${Math.min(100, v / Math.max(1, ...B.map(x => x[1])) * 100)}%"></i></div></div>`).join("")}</div>
     <div class="card"><h3>Biggest balances</h3>${dueC.slice(0, 10).map(c => `<div class="list-row"><span class="grow">${clink(c.name)}${c.hold ? " " + badge("hold", "r") : ""}</span><b>${money(custDue(c.name), 2)}</b></div>`).join("") || `<div class="empty">No balance due.</div>`}</div></div>`
     : u.tab === "qbo" ? `<div class="card"><h3>How QuickBooks fits in</h3><p class="small" style="margin:0">Cin7 Core is connected to Galiena's QuickBooks Online: invoices, credit notes and payments flow from Cin7 into QBO, where accounting reconciles the bank and files GST; payments recorded in QBO come back to Cin7 as <i>paid</i>. Invoices created here are not in QBO until they are keyed into Cin7 (import file on each order). A live QBO connection would need an Intuit developer app and a small server, so it is not built in.</p></div>`
-    : `<div class="card"><h3>Invoices<span class="r">${chips("acct", "f", [["unpaid", "Unpaid", unpaid.length], ["notinv", "Not invoiced", notInv.length], ["all", "All invoiced", inv.length]])}</span></h3>
-    ${table("acct", [{ k: "no", l: "Order", f: r => `<b>${dlink(r)}</b>${r.invNo ? `<div class="small muted">${esc(r.invNo)}</div>` : ""}` }, { k: "customer", l: "Customer", f: r => clink(r.customer) }, { k: "rep", l: "Rep" },
-      { k: "date", l: "Date", f: r => fmtD(r.date) }, { k: "age", l: "Age", n: 1, s: age, f: r => { const a = age(r); return `<span class="${a > 60 ? "red b" : a > 30 ? "amber" : ""}">${a} d</span>`; } },
-      { k: "pay", l: "Payment", f: payBadge }, { k: "total", l: "Amount", n: 1, f: r => money(u.f === "unpaid" ? r.due : r.total, 2) },
-      { k: "a", l: "", sort: false, f: r => u.f === "unpaid" ? `<button class="btn sm" data-act="custRemind" data-c="${esc(r.customer)}">Reminder</button>` : "" }], rows, { sort: "age", dir: -1, empty: "Nothing to show." })}</div>`);
+    : listBar("acct", defs, views, init) + `<div class="small muted" style="margin:0 0 8px">${plural(list.length, "order")} · ${money(sum(list.filter(due), r => r.due))} to collect</div>
+    <div class="card">${table("acct", listCols("acct", [{ k: "no", l: "Order", f: r => `<b>${dlink(r)}</b>${r.invNo ? `<div class="small muted">${esc(r.invNo)}</div>` : ""}` }, { k: "customer", l: "Customer", f: r => clink(r.customer) }, { k: "rep", l: "Rep" },
+      { k: "date", l: "Date", f: r => fmtD(r.date) }, { k: "age", l: "Age", n: 1, s: invAge, f: r => { const a = invAge(r); return `<span class="${a > 60 ? "red b" : a > 30 ? "amber" : ""}">${a} d</span>`; } },
+      { k: "pay", l: "Payment", f: payBadge }, { k: "total", l: "Amount", n: 1, f: r => money(r.total, 2) }, { k: "due", l: "To pay", n: 1, s: r => due(r) ? r.due : 0, f: r => due(r) ? money(r.due, 2) : "" },
+      { k: "a", l: "", name: "Reminder", sort: false, f: r => due(r) ? `<button class="btn sm" data-act="custRemind" data-c="${esc(r.customer)}">Reminder</button>` : "" }]), list, { sort: "age", dir: -1, empty: "Nothing to show." })}</div>`);
 };
 
 /* ---------- WSET SCHOOL ---------- */
@@ -153,29 +170,28 @@ function candModal(courseId, x = {}) {
 const examRows = cid => WSET.get().cands.filter(x => x.course === cid).map((x, i) => [i + 1, x.first, x.middle || "", x.last, x.cert, x.email, x.dob ? x.dob.split("-").reverse().join("/") : "", x.resit ? "Yes" : "No"]);
 
 /* ---------- SETTINGS ---------- */
-V.settings = () => ph("Settings", "Stored in this browser only.", "", "Compass") + `<div class="grid g2">
-  <div class="card"><h3>You</h3><div class="form">
+V.settings = () => { const tab = ui("set", { tab: "you" }).tab; const card = {
+  you: () => `<div class="card"><h3>You</h3><div class="form">
     <label>Your name (Cin7 sales rep)<select data-in="setting" data-f="me">${REPS.concat(REPS.includes(settings.me) ? [] : [settings.me]).map(r => `<option ${settings.me === r ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
-    <label>View as<select data-in="setting" data-f="role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${settings.role === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
     <label>Default dispatch warehouse<select data-in="setting" data-f="defaultWh">${LOCS.map(l => `<option ${settings.defaultWh === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-    <label>Quote validity (days)<input type="number" data-in="setting" data-f="quoteDays" value="${settings.quoteDays}"></label></div></div>
-  <div class="card"><h3>Email addresses</h3><div class="form">
+    <label>Unconfirmed orders: prices valid (days)<input type="number" data-in="setting" data-f="quoteDays" value="${settings.quoteDays}"></label></div></div>`,
+  mail: () => `<div class="card"><h3>Email addresses</h3><div class="form">
     <label>Warehouse<input data-in="setting" data-f="whEmail" value="${esc(settings.whEmail)}" placeholder="warehouse@…"></label><label>Purchasing<input data-in="setting" data-f="purchEmail" value="${esc(settings.purchEmail)}"></label>
-    <label>Forwarder<input data-in="setting" data-f="fwdEmail" value="${esc(settings.fwdEmail)}"></label><label>Accounting<input data-in="setting" data-f="acctEmail" value="${esc(settings.acctEmail)}"></label></div></div>
-  <div class="card"><h3>Depletion & replenishment</h3><div class="form">
+    <label>Forwarder<input data-in="setting" data-f="fwdEmail" value="${esc(settings.fwdEmail)}"></label><label>Accounting<input data-in="setting" data-f="acctEmail" value="${esc(settings.acctEmail)}"></label></div></div>`,
+  stock: () => `<div class="card"><h3>Depletion & replenishment</h3><div class="form">
     <label>Target cover (weeks)<input type="number" data-in="setting" data-f="targetWeeks" value="${settings.targetWeeks}"></label><label>Supplier lead time (weeks)<input type="number" data-in="setting" data-f="leadWeeks" value="${settings.leadWeeks}"></label></div>
-    <p class="small muted" style="margin-bottom:0">Critical = cover below half the target; Low = below the target. Suggested quantities cover target + lead time. Allocated domains (see <a href="#/domains">Domains</a>) never raise an alert.</p></div>
-  <div class="card"><h3>AI · Claude</h3><div class="form">
+    <p class="small muted" style="margin-bottom:0">Critical = cover below half the target; Low = below the target. Suggested quantities cover target + lead time. Allocated domains (see <a href="#/domains">Domains</a>) never raise an alert.</p></div>`,
+  ai: () => `<div class="card"><h3>AI · Claude</h3><div class="form">
     <label class="full">Anthropic API key<input type="password" data-in="setting" data-f="aiKey" value="${esc(settings.aiKey)}" placeholder="sk-ant-…" autocomplete="off"></label>
     <label>Model<select data-in="setting" data-f="aiModel">${["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"].map(m => `<option ${settings.aiModel === m ? "selected" : ""}>${m}</option>`).join("")}</select></label></div>
-    <p class="small muted" style="margin-bottom:0">Used by the AI Order Desk and to read supplier invoices (PDF, photos). Create a key at console.anthropic.com; it stays in this browser and is sent only to Anthropic. Without a key, the built-in offline readers are used.</p></div>
-  <div class="card"><h3>Data</h3><dl class="kv"><dt>Cin7 snapshot</dt><dd>${fmtD(ASOF)} · beta window from ${fmtD(FROM)}</dd><dt>Wines</dt><dd>${num(products.length)} (${NEWP.all().length} created here)</dd><dt>Customers</dt><dd>${num(customers.length)}</dd><dt>Cin7 sales</dt><dd>${num(sales.length)}</dd><dt>Documents created here</dt><dd>${DOCS.all().length}</dd></dl>
-    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-act="backup">Back up my data</button><label class="btn">Restore<input type="file" accept=".json" data-in="restore" style="display:none"></label><button class="btn danger" data-act="resetAll">Reset everything</button></div></div>
-</div>`;
+    <p class="small muted" style="margin-bottom:0">Used by the AI Order Desk and to read supplier invoices (PDF, photos). Create a key at console.anthropic.com; it stays in this browser and is sent only to Anthropic. Without a key, the built-in offline readers are used.</p></div>`,
+  data: () => `<div class="card"><h3>Data</h3><dl class="kv"><dt>Cin7 snapshot</dt><dd>${fmtD(ASOF)} · beta window from ${fmtD(FROM)}</dd><dt>Wines</dt><dd>${num(products.length)} (${NEWP.all().length} created here)</dd><dt>Customers</dt><dd>${num(customers.length)}</dd><dt>Cin7 sales</dt><dd>${num(sales.length)}</dd><dt>Documents created here</dt><dd>${DOCS.all().length}</dd></dl>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-act="backup">Back up my data</button><label class="btn">Restore<input type="file" accept=".json" data-in="restore" style="display:none"></label><button class="btn danger" data-act="resetAll">Reset everything</button></div></div>` };
+  return ph("Settings", "Stored in this browser only.", "", "Compass") + tabs("set", [["you", "You"], ["mail", "Email addresses"], ["stock", "Depletion & replenishment"], ["ai", "AI"], ["data", "Data"]]) + `<div style="max-width:720px">${(card[tab] || card.you)()}</div>`; };
 
 Object.assign(ACT, {
   selWh(el) { const s = ui("wh").sel; s[el.dataset.id] = !s[el.dataset.id]; rerender(); },
-  whSelAll() { const u = ui("wh"); whQueue().filter(r => (u.f === "na" ? r.ful === "NOT AVAILABLE" : u.f === "ready" ? r.ful !== "NOT AVAILABLE" : true) && (!u.loc || r.loc === u.loc)).forEach(r => u.sel[r.id] = true); rerender(); },
+  whSelAll() { const u = ui("wh"), base = whQueue(); listFilter("wh", whDefs(base), base, WH_INIT).forEach(r => u.sel[r.id] = true); rerender(); },
   whSelNone() { ui("wh").sel = {}; rerender(); },
   whSend() { const s = ui("wh").sel; whSendModal(Object.keys(s).filter(k => s[k])); },
   whConfirm(el) { const ids = el.dataset.ids.split(","); const wh = $("#whLoc").value, deliver = $("#whDate").value, note = $("#whNote").value; const pl = pickList(ids, wh, deliver, note);
@@ -219,7 +235,7 @@ Object.assign(ACT, {
   examCopy(el) { copyText(examRows(el.dataset.c).map(r => r.join("\t")).join("\n")); },
   examCsv(el) { const c = WSET.get().courses.find(x => x.id === el.dataset.c); saveFile(`WSET_L${c.level}_Candidate_Registration_${c.exam || "tbc"}.csv`, csv([["Candidate No.", "First Name(s)", "Middle Name(s)", "Last Name(s)", "Certificate Name", "Email address", "Date of Birth", "Resit / Re-reg"], ...examRows(el.dataset.c)])); },
   backup() { const o = {}; for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (k && k.startsWith("g3_")) o[k] = LS.getItem(k); } saveFile(`compass-backup-${ASOF}.json`, JSON.stringify(o), "application/json"); },
-  resetAll() { if (!confirm("Erase everything created in this browser (quotes, orders, customers' notes, POs, shipments, new products, WSET edits)?")) return; const ks = []; for (let i = 0; i < LS.length; i++) ks.push(LS.key(i)); ks.filter(k => k && k.startsWith("g3_")).forEach(k => LS.removeItem(k)); location.hash = ""; location.reload(); },
+  resetAll() { if (!confirm("Erase everything created in this browser (orders, customers' notes, POs, shipments, new products, WSET edits)?")) return; const ks = []; for (let i = 0; i < LS.length; i++) ks.push(LS.key(i)); ks.filter(k => k && k.startsWith("g3_")).forEach(k => LS.removeItem(k)); location.hash = ""; location.reload(); },
 });
 Object.assign(INP, {
   candField(el) { const W = WSET.get(); const x = W.cands.find(c => c.id === el.dataset.id); x[el.dataset.f] = el.dataset.f === "amount" ? +el.value : el.value; WSET.save(W); if (el.dataset.f !== "comments") rerender(); },

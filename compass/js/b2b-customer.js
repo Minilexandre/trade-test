@@ -157,7 +157,7 @@ Object.assign(ACT, {
       const msg = `Hello, here is your access to the Galiena trade portal: ${res.link}`;
       modal("Access ready", `<p class="small muted" style="margin-top:0">For ${esc(email)} · ${esc(tier)} prices. Send this link to the client.</p><div class="form" style="grid-template-columns:1fr"><label>Link<input id="ivL" readonly value="${esc(res.link)}"></label></div>`,
         `<button class="btn" data-act="closeModal">Close</button><button class="btn" data-act="b2bInviteCopy">Copy link</button><a class="btn" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}">WhatsApp</a><a class="btn pri" href="mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Galiena trade access")}&body=${encodeURIComponent(msg)}">E-mail</a>`, true);
-    } catch (e) { el.disabled = false; toast("Access not created: " + (e.status === 404 ? "the portal function client-invite is not installed yet" : e.message)); }
+    } catch (e) { el.disabled = false; toast("Access not created: " + e.message); }
   },
   b2bInviteCopy() { copyText($("#ivL").value); },
 });

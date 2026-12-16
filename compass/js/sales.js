@@ -1,4 +1,4 @@
-/* Sales: home, AI order desk, quotes → orders → invoices */
+/* Sales: home, AI order desk, orders (unconfirmed → confirmed) → invoices */
 "use strict";
 
 /* ---------- documents ---------- */
@@ -11,11 +11,14 @@ function docStage(r) {
   if (r.src === "here") return r.doc.status === "Delivered" ? 3 : 2 - (r.doc.status === "Authorised" ? 1 : 0);
   return r.ful === "FULFILLED" ? 3 : 2 - (OPEN_FUL.has(r.ful) ? 1 : 0);
 }
+/* delivery addresses of a customer, the first saved one being the default */
+const shipChoices = n => [...(CPROF.get(n).addresses || []).filter(a => a.addr).map(a => [a.addr, (a.label || "Delivery") + " — " + a.addr]), ...(CM[n]?.addr ? [[CM[n].addr, "Main address — " + CM[n].addr]] : [])];
+const defaultShipTo = n => n ? shipChoices(n)[0]?.[0] || "" : "";
 function newDoc(o) {
   const kind = o.kind || "quote";
   const d = { id: uid("D"), kind, quoteNo: "", orderNo: "GSO-" + String(seq("o")).padStart(4, "0"),
     invNo: "", paid: false, status: kind === "quote" ? "Draft" : "Authorised", date: today(), customer: o.customer || "", ref: o.ref || "", delivery: o.delivery || "",
-    validUntil: kind === "quote" ? addDays(today(), +settings.quoteDays || 14) : "", rep: o.rep || settings.me, loc: settings.defaultWh, terms: CM[o.customer]?.terms || "",
+    validUntil: kind === "quote" ? addDays(today(), +settings.quoteDays || 14) : "", rep: o.rep || (o.customer && custRep(o.customer)) || settings.me, shipTo: defaultShipTo(o.customer), loc: settings.defaultWh, terms: CM[o.customer]?.terms || "",
     lines: (o.lines || []).map(l => ({ sku: l.sku, qty: +l.qty || 0, price: +l.price || 0, disc: +l.disc || 0, comment: l.comment || "" })), note: o.note || "",
     source: o.source || "Manual", message: o.message || "", history: [{ d: today(), t: `Order created${kind === "quote" ? " (unconfirmed)" : ""} · ${o.source || "manual"} · ${settings.me}` }] };
   DOCS.upsert(d); resetStats(); return d;
@@ -28,6 +31,7 @@ function docPrintData(r, as) {
   const no = as === "invoice" ? (d.invNo || r.no) : as === "order" ? (d.orderNo || r.no) : (d.quoteNo || d.orderNo || r.no);
   return { title, no, date: as === "invoice" ? (d.invDate || r.date) : r.date, to: { name: c.name, addr: c.addr, email: (c.prof?.contacts || [])[0]?.email || "" },
     toLabel: as === "quote" ? "Quote to" : as === "invoice" ? "Bill to" : "Order for", meta: [["Customer PO", r.ref], ["Delivery", fmtD(r.reqBy)], ...(as === "quote" && d.validUntil ? [["Valid until", dmy(d.validUntil)]] : []), ["Sales rep", r.rep]],
+    ...(d.shipTo && d.shipTo !== c.addr ? { shipLabel: "Deliver to", shipTo: { name: c.name, addr: d.shipTo } } : {}),
     lines: r.lines.map(l => ({ ...l, name: pname(l.sku) })), terms: d.terms || c.terms, conditions: as === "quote" ? "Prices in SGD excluding GST. Subject to availability at the time of order." : "",
     stamp: as === "invoice" && r.paid ? "PAID" : "" };
 }
@@ -72,7 +76,7 @@ V.home = () => {
   const greet = `Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, ${esc(me)}`;
   return `<div class="hello"><div><div class="eyebrow" style="font:600 10.5px var(--hd);letter-spacing:.24em;text-transform:uppercase;color:var(--brass)">Galiena · ${ROLES[role]}</div><h1>${greet}</h1>
       <div class="sub">Cin7 snapshot of ${fmtD(ASOF)} · beta limited to November – December 2026</div></div>
-      <div class="act">${role === "purchasing" ? `<a class="btn gold" href="#/poimport">⇪ PO from supplier invoice</a><a class="btn" href="#/purchasing">Purchase orders</a>` : `<a class="btn gold" href="#/ai">✦ Order with AI</a><button class="btn" data-act="docNew">+ New order</button>`}</div></div>
+      <div class="act">${role === "purchasing" ? `<a class="btn gold" href="#/poimport">⇪ PO from supplier invoice</a>` : `<a class="btn gold" href="#/ai">✦ Order with AI</a><button class="btn" data-act="docNew">+ New order</button>`}</div></div>
     <div class="grid ${role === "sales" ? "g3" : "g4"} mb">${k}</div>
     <div class="grid g21"><div>
       <div class="card"><h3>Needs attention<span class="r">${att.length} items</span></h3><ul class="att">${att.map(([c, t]) => `<li><span class="dot ${c}" style="margin-top:6px"></span><div>${t}</div></li>`).join("") || `<li class="muted">All clear.</li>`}</ul></div>
@@ -87,7 +91,7 @@ V.home = () => {
 
 /* ---------- SALES LIST ---------- */
 const salesDefs = rows => { const uniq = f => [...new Set(rows.map(f).filter(Boolean))].sort();
-  return [{ k: "q", l: "Search", type: "text", ph: "Number, customer, PO…", get: r => r.no + " " + r.customer + " " + (r.ref || "") + " " + (r.invNo || "") },
+  return [{ k: "q", l: "Search", type: "text", pick: "cust", ph: "Number, customer, PO…", get: r => r.no + " " + r.customer + " " + (r.ref || "") + " " + (r.invNo || "") },
     { k: "stage", l: "Status", type: "sel", opts: [...STAGES, ["todo", "Confirmed, not delivered"]], get: orderStage, match: (r, v) => v === "todo" ? ["Confirmed", "With warehouse", "Partly delivered"].includes(orderStage(r)) : orderStage(r) === v },
     { k: "pay", l: "Payment", type: "sel", opts: ["Paid", "Unpaid", "Part paid", "Credited", ["open", "Not fully paid"]], get: payState, match: (r, v) => v === "open" ? ["Unpaid", "Part paid"].includes(payState(r)) : payState(r) === v },
     { k: "inv", l: "Invoiced", type: "sel", opts: ["Yes", "No"], get: r => r.invoiced ? "Yes" : "No" },
@@ -107,8 +111,8 @@ const SALES_COLS = [
 V.sales = () => {
   const all = allRows(), init = { rep: settings.role === "sales" ? settings.me : "" }, defs = salesDefs(all);
   const list = listFilter("sales", defs, all, init), orders = list.filter(r => r.kind === "order" && !r.void), unpaid = orders.filter(r => r.invoiced && !r.paid);
-  return ph("Sales", "Every order, from Cin7 (November – December) and the ones created here. An order stays <i>Unconfirmed</i> (what used to be a quote) until the client says yes.",
-    `<button class="btn pri" data-act="docNew">+ New order</button><a class="btn gold" href="#/ai">✦ AI Order Desk</a>`, "Sell") +
+  return ph("Sales", "Every order, from Cin7 (November – December) and the ones created here. An order stays <i>Unconfirmed</i> until the client says yes.",
+    `<button class="btn pri" data-act="docNew">+ New order</button>`, "Sell") +
     listBar("sales", defs, SALES_VIEWS, init) +
     `<div class="small muted" style="margin:0 0 8px">${plural(list.length, "document")} · ${money(sum(list.filter(r => !r.void && r.kind !== "quote"), r => r.total))} confirmed · ${plural(unpaid.length, "unpaid invoice")} (${money(sum(unpaid, r => r.due))})</div>` +
     `<div class="card">${table("sales", listCols("sales", SALES_COLS), list, { sort: "date", dir: -1, href: r => "#/doc/" + encodeURIComponent(r.id), empty: "No order matches these filters." })}</div>`;
@@ -128,14 +132,14 @@ V.doc = id => {
   const title = r.kind === "quote" ? "Order (unconfirmed)" : r.invoiced ? "Order & invoice" : "Sales order";
   let acts = "";
   if (here) {
-    if (d.kind === "quote") acts = `${d.status === "Draft" ? `<button class="btn" data-act="docSet" data-id="${id}" data-s="Sent">Mark sent</button>` : ""}<button class="btn" data-act="docMail" data-id="${id}" data-as="quote">Email quote</button><button class="btn" data-act="docPrint" data-id="${id}" data-as="quote">⎙ Print quote</button>
+    if (d.kind === "quote") acts = `${d.status === "Draft" ? `<button class="btn" data-act="docSet" data-id="${id}" data-s="Sent">Mark sent</button>` : ""}<button class="btn" data-act="docMail" data-id="${id}" data-as="quote">Email to client</button><button class="btn" data-act="docPrint" data-id="${id}" data-as="quote">⎙ Print</button>
       <button class="btn danger" data-act="docSet" data-id="${id}" data-s="Lost">Lost</button><button class="btn gold" data-act="docConvert" data-id="${id}">✓ Confirm order</button>`;
     else { acts = `<button class="btn" data-act="docPrint" data-id="${id}" data-as="order">⎙ Order confirmation</button>`;
       if (d.status === "With warehouse") acts += `<button class="btn" data-act="docSet" data-id="${id}" data-s="Delivered">Mark delivered</button>`;
       if (!d.invNo && d.status !== "Cancelled") acts += `<button class="btn gold" data-act="docInvoice" data-id="${id}">Create invoice</button>`;
       if (d.invNo) acts += `<button class="btn" data-act="docPrint" data-id="${id}" data-as="invoice">⎙ Tax invoice</button><button class="btn" data-act="docMail" data-id="${id}" data-as="invoice">Email invoice</button>${r.paid ? "" : `<button class="btn pri" data-act="docPaid" data-id="${id}">Mark paid</button>`}`; }
   } else {
-    acts = `<button class="btn" data-act="docPrint" data-id="${id}" data-as="${as}">⎙ Print ${as}</button><button class="btn gold" data-act="docCopy" data-id="${id}">Re-order</button>`;
+    acts = `<button class="btn" data-act="docPrint" data-id="${id}" data-as="${as}">⎙ Print</button><button class="btn gold" data-act="docCopy" data-id="${id}">Re-order</button>`;
   }
   acts += `<button class="btn" data-act="docPdf" data-id="${id}" data-as="${as}">⬇ Download PDF</button>`;
   if (canCredit) acts += `<button class="btn" data-act="docCredit" data-id="${id}">Credit note…</button>`;
@@ -161,7 +165,7 @@ V.doc = id => {
         ${editable ? `<div class="tbar" style="margin:12px 0 0"><input class="inp" data-pick="wine" autocomplete="off" id="docAdd" placeholder="Add a wine by name or SKU…" style="flex:1;min-width:280px"><input class="q" id="docAddQ" type="number" value="6" title="bottles"><button class="btn" data-act="docAdd" data-id="${id}">Add</button>
           </div>` : ""}
         ${!here && !r.lines.length ? `<div class="notice" style="margin:12px 0 0">No line detail in the Cin7 snapshot for this order.</div>` : ""}</div>
-      <div class="card noprint"><h3>Preview<span class="r">${["quote", "order", "invoice"].filter(a => a === "quote" ? r.kind === "quote" || d?.quoteNo : a === "invoice" ? r.invoiced : r.kind === "order").map(a => `<span class="chip ${(u.prev || as) === a ? "on" : ""}" data-act="chip" data-v="doc-${id}" data-key="prev" data-val="${a}">${a}</span>`).join("")}</span></h3>
+      <div class="card noprint"><h3>Preview<span class="r">${["quote", "order", "invoice"].filter(a => a === "quote" ? r.kind === "quote" || d?.quoteNo : a === "invoice" ? r.invoiced : r.kind === "order").map(a => `<span class="chip ${(u.prev || as) === a ? "on" : ""}" data-act="chip" data-v="doc-${id}" data-key="prev" data-val="${a}">${a === "quote" ? "unconfirmed" : a}</span>`).join("")}</span></h3>
         <div class="docwrap">${docHTML(docPrintData(r, u.prev || as))}</div></div></div>
       <div>
         ${credits.length ? `<div class="card"><h3>Credit notes</h3>${credits.map(x => `<div class="list-row"><a class="grow" href="#/doc/${x.id}">${esc(x.crNo)} · ${fmtD(x.date)}</a><b>−${money(docTotal(x), 2)}</b></div>`).join("")}<div class="list-row"><span class="grow">${r.paid && r.pay !== "CREDITED" ? "Refund or credit owed to the client" : "Still to pay"}</span><b>${money(r.paid && r.pay !== "CREDITED" ? r.credited : r.due, 2)}</b></div></div>` : ""}
@@ -171,6 +175,7 @@ V.doc = id => {
           <label class="full">Customer<input data-pick="cust" autocomplete="off" value="${esc(d.customer)}" data-in="docField" data-id="${id}" data-f="customer" ${editable ? "" : "disabled"}></label>
           <label>Customer PO / ref<input value="${esc(d.ref)}" data-in="docField" data-id="${id}" data-f="ref"></label><label>Delivery date<input type="date" value="${esc(d.delivery)}" data-in="docField" data-id="${id}" data-f="delivery"></label>
           ${d.kind === "quote" ? `<label>Valid until<input type="date" value="${esc(d.validUntil)}" data-in="docField" data-id="${id}" data-f="validUntil"></label>` : `<label>Warehouse<select data-in="docField" data-id="${id}" data-f="loc">${LOCS.map(l => `<option ${d.loc === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`}
+          ${shipChoices(d.customer).length ? `<label class="full">Deliver to<select data-in="docField" data-id="${id}" data-f="shipTo" ${editable ? "" : "disabled"}>${[...new Map([...shipChoices(d.customer), ...(d.shipTo && !shipChoices(d.customer).some(x => x[0] === d.shipTo) ? [[d.shipTo, d.shipTo]] : [])])].map(([v, l]) => `<option value="${esc(v)}" ${(d.shipTo || defaultShipTo(d.customer)) === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : ""}
           <label>Payment terms<select data-in="docField" data-id="${id}" data-f="terms">${[...new Set([c?.terms, d.terms, ...TERMS].filter(Boolean))].map(t => `<option value="${esc(t)}" ${(d.terms || c?.terms) === t ? "selected" : ""}>${esc(t)}${t === c?.terms ? " (customer default)" : ""}</option>`).join("")}</select></label>
           <label>Sales rep<select data-in="docField" data-id="${id}" data-f="rep">${[...new Set(REPS.concat(settings.me))].map(x => `<option ${d.rep === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
           <label class="full">Internal note<textarea rows="2" data-in="docField" data-id="${id}" data-f="note">${esc(d.note || "")}</textarea></label></div>`
@@ -212,7 +217,7 @@ Object.assign(ACT, {
 });
 function docNewModal() {
   modal("New order", `<div class="form" style="grid-template-columns:1fr"><label>Customer<input id="ndCust" data-pick="cust" autocomplete="off" placeholder="Start typing a customer…"></label>
-    <div class="small muted">It starts as <b>unconfirmed</b> (a quote you can print or email); confirm it when the client says yes. To build it from a message, use the <a href="#/ai" data-act="closeModal">AI Order Desk</a>.</div></div>`,
+    <div class="small muted">It starts as <b>unconfirmed</b> (you can print it or email it); confirm it when the client says yes. To build it from a message, use the <a href="#/ai" data-act="closeModal">AI Order Desk</a>.</div></div>`,
     `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="docCreate">Create order</button>`);
   setTimeout(() => $("#ndCust")?.focus(), 0);
 }
@@ -408,7 +413,7 @@ Object.assign(ACT, {
 Object.assign(INP, {
   docLine(el) { const d = DOCS.get(el.dataset.id); d.lines[+el.dataset.i][el.dataset.f] = clampField(el.dataset.f, el.value); DOCS.upsert(d); rerender(); },
   docField(el) { const d = DOCS.get(el.dataset.id); const f = el.dataset.f; if (f === "customer" && (!CM[el.value] || el.value === d.customer)) return; d[f] = el.value;
-    if (f === "customer") { d.lines.forEach(l => l.price = lastPrice(d.customer, l.sku)); d.terms = CM[d.customer].terms; } DOCS.upsert(d); resetStats(); if (f !== "note") rerender(); },
+    if (f === "customer") { d.lines.forEach(l => l.price = lastPrice(d.customer, l.sku)); d.terms = CM[d.customer].terms; d.rep = custRep(d.customer) || d.rep; d.shipTo = defaultShipTo(d.customer); } DOCS.upsert(d); resetStats(); if (f !== "note") rerender(); },
   aiCust(el) { if (CM[el.value]) { aiReadForm(); AIS.lines.forEach(l => { if (AIS.tier === "last") l.price = aiPrice(l); }); rerender(); } },
   aiTier(el) { aiReadForm(); AIS.tier = el.value; AIS.lines.forEach(l => l.price = aiPrice(l)); rerender(); },
   aiSku(el) { aiReadForm(); const l = AIS.lines[+el.dataset.i]; l.sku = el.value; l.conf = el.value ? 1 : 0; l.price = aiPrice(l); rerender(); },

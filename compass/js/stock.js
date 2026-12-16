@@ -22,7 +22,7 @@ const PF = { active: p => p.avail > 0 || p.sold > 0 || p.incoming > 0 || p.isNew
 const PF_NAMES = [["active", "Active"], ["reorder", "To reorder"], ["low", "Low"], ["alloc", "Allocation"], ["incoming", "Incoming"], ["dead", "No movement"], ["fresh", "New"], ["all", "All"]];
 const prodDefs = () => { const uniq = f => [...new Set(products.map(f).filter(Boolean))].sort();
   const sel = (k, l, get, opts) => ({ k, l, type: "sel", get, opts: opts || uniq(get) });
-  return [{ k: "q", l: "Search", type: "text", ph: "Wine, domain, SKU, vintage…", get: wineKey },
+  return [{ k: "q", l: "Search", type: "text", pick: "wine", ph: "Wine, domain, SKU, vintage…", get: wineKey },
     { k: "show", l: "Show", type: "sel", opts: PF_NAMES, match: (p, v) => (PF[v] || PF.all)(p) },
     sel("colour", "Colour", p => PMETA.get(p.sku).colour || colourOf(p)), sel("region", "Region", p => PMETA.get(p.sku).region || regionOf(p)[0]), sel("country", "Country", countryOf),
     { k: "dom", l: "Domain", type: "pick", pick: "sup", get: p => p.brand, match: (p, v) => hasWords(p.brand, v) },
@@ -44,9 +44,6 @@ V.products = () => {
   const views = PF_NAMES.map(([v, n]) => ({ n: `${n} ${num(products.filter(PF[v]).length)}`, flt: { show: v } }));
   return ph("Products & depletion", `One list for stock, depletion and product data. Depletion = bottles sold per week over the ${NW} weeks since ${fmtDs(WEEK0)} (Cin7 order lines and orders confirmed here); cover = available ÷ weekly rate; target ${settings.targetWeeks} weeks. <b>Allocated domains are kept apart</b> — they never raise a reorder alert.`,
     `<button class="btn" data-act="stockCsv">Export</button><button class="btn" data-act="newProd">+ New product</button>${settings.role === "purchasing" ? `<a class="btn pri" href="#/purchasing?tab=suggest">Reorder suggestions →</a>` : ""}`, "Stock") +
-  `<div class="grid g4 mb">${kpi("Wines available", num(products.filter(p => p.avail > 0 && p.isWine).length), num(sum(products.filter(p => p.avail > 0), p => p.avail)) + " bottles")}
-    ${kpi("To reorder", products.filter(PF.reorder).length, "critical or out · excl. allocations", "", "dark")}${kpi("Allocations", products.filter(PF.alloc).length, `${DOMAINS().filter(d => d.alloc).length} allocated domains`, "#/domains")}
-    ${kpi("Incoming", num(sum(products, p => p.incoming)), "bottles on order / in transit")}</div>` +
   listBar("prod", defs, views, init) + `<div class="small muted" style="margin:0 0 8px">${plural(list.length, "product")}</div>` +
   `<div class="card">${table("prod", listCols("prod", PROD_COLS), list, { sort: "rate", dir: -1, href: p => "#/product/" + encodeURIComponent(p.sku), empty: "No wine matches." })}</div>`;
 };
@@ -69,7 +66,7 @@ V.product = sku => {
       <div><div class="card"><h3>Product</h3><dl class="kv tight"><dt>SKU</dt><dd class="mono">${esc(p.sku)}</dd><dt>Domain</dt><dd>${p.brand ? `<a href="#/domain/${encodeURIComponent(p.brand)}">${esc(p.brand)}</a>` : "—"}</dd><dt>Category</dt><dd>${esc(p.cat || "—")}</dd><dt>Region</dt><dd>${esc(p.region || "—")}</dd>
         <dt>Vintage</dt><dd>${esc(p.vint || "NV")}</dd><dt>Size</dt><dd>${p.size ? esc(p.size) + " cl" : "—"}</dd><dt>Case</dt><dd>${cs} btl</dd>${m.appellation ? `<dt>Appellation</dt><dd>${esc(m.appellation)}</dd>` : ""}${m.grape || m.grapes ? `<dt>Grape</dt><dd>${esc(m.grape || m.grapes)}</dd>` : ""}</dl></div>
       <div class="card"><h3>Replenishment</h3>${alloc ? `<div class="notice" style="background:var(--brass-l);border-color:#e8dcc4;color:#6b5126;margin:0 0 10px">Allocated domain — this wine arrives by allocation, it is never suggested for reorder.${m.nextAlloc || ALLOCK.get(p.brand).next ? `<br>Next allocation: <b>${esc(m.nextAlloc || ALLOCK.get(p.brand).next)}</b>` : ""}</div>`
-        : need ? `<div>Suggested reorder: <b>${num(need)} btl</b> (${num(need / cs, 1)} cases) to cover ${settings.targetWeeks} weeks + ${settings.leadWeeks} weeks lead time.</div><button class="btn sm pri" style="margin-top:10px" data-act="addToPO" data-sku="${esc(sku)}" data-q="${need}">Add to a PO</button>` : `<div class="muted small">No reorder needed.</div>`}
+        : need ? `<div>Suggested reorder: <b>${num(need)} btl</b> (${num(need / cs, 1)} cases) to cover ${settings.targetWeeks} weeks + ${settings.leadWeeks} weeks lead time.</div>` : `<div class="muted small">No reorder needed.</div>`}
         <div style="margin-top:12px"><span class="chk ${alloc ? "on" : ""}" data-act="prodAlloc" data-sku="${esc(sku)}">${alloc ? "✓" : ""}</span> <span class="small">Treat as allocation</span></div></div></div></div>`;
   if (u.tab === "inventory") body = `<div class="grid g2"><div class="card"><h3>By location</h3>${table("p-l-" + sku, [{ k: 0, l: "Location", f: l => esc(l[0]) }, { k: 1, l: "Available", n: 1, f: l => num(l[1]) }, { k: 2, l: "On hand", n: 1, f: l => num(l[2]) }], p.locs,
       { all: 1, nopager: 1, empty: "No stock in any location.", foot: `<tfoot><tr><td>Total</td><td class="n">${num(p.avail)}</td><td class="n">${num(p.onHand)}</td></tr></tfoot>` })}
@@ -126,17 +123,22 @@ const DOM_COLS = [
   { k: "next", l: "Next allocation", off: true, s: d => ALLOCK.get(d.name).next || "", f: d => d.alloc ? esc(ALLOCK.get(d.name).next || "—") : "" },
   { k: "sc", l: "Producer page", f: d => pfill(d.sc) },
   { k: "gal", l: "galiena.sg", off: true, s: d => d.pr.galiena_url ? 1 : 0, f: d => d.pr.galiena_url ? `<a href="${esc(d.pr.galiena_url)}" target="_blank" rel="noopener">page ↗</a>` : "" }];
+const domDefs = rows => [{ k: "q", l: "Search", type: "text", pick: "sup", ph: "Domain, region, code…", get: d => d.name + " " + d.region + " " + d.code },
+  { k: "kind", l: "Supply", type: "sel", opts: [["alloc", "Allocation"], ["free", "Replenishable"]], get: d => d.alloc ? "alloc" : "free" },
+  { k: "portal", l: "Portal", type: "sel", opts: [["yes", "On the portal"], ["no", "Not on the portal"]], get: d => d.b2b > 0 ? "yes" : "no" },
+  { k: "page", l: "Producer page", type: "sel", opts: [["todo", "To complete"]], get: d => DOM_F.todo(d) ? "todo" : "" },
+  { k: "region", l: "Region", type: "sel", opts: [...new Set(rows.map(d => d.region).filter(Boolean))].sort(), get: d => d.region },
+  { k: "st", l: "Available", type: "range", get: d => sum(d.ps, p => p.avail) }, { k: "sold", l: "Sold Nov–Dec", type: "range", get: d => sum(d.ps, p => p.sold) }];
+const DOM_VIEWS = [{ n: "All domains", flt: {} }, { n: "Allocation", flt: { kind: "alloc" } }, { n: "Replenishable", flt: { kind: "free" } }, { n: "On the portal", flt: { portal: "yes" } }, { n: "Page to complete", flt: { page: "todo" } }];
 V.domains = () => {
-  const u = ui("dom", { f: "all", q: "" }), imp = store.get("site_import", null);
+  const imp = store.get("site_import", null);
   const all = DOMAINS().map(d => Object.assign(d, { pr: producerOf(d.name), b2b: d.ps.filter(b2bVis).length, sc: prodScore(d.name) }));
-  let ds = all.filter(DOM_F[u.f] || DOM_F.all); if (u.q) ds = ds.filter(d => hasWords(d.name + " " + d.region + " " + d.code, u.q));
-  const onB = all.filter(DOM_F.b2b);
+  const defs = domDefs(all), ds = listFilter("domains", defs, all);
   return ph("Domains & allocations", "Every domain Galiena represents, with its producer page for the B2B portal. Open a domain for its profile, photos, wines, allocation setting and POs. The web import fills <b>empty fields only</b>, never your edits.",
     `<button class="btn pri" data-act="supNew">+ New supplier/producer</button>${webSources().length ? `<button class="btn" data-act="siteImport">Import web data</button>` : ""}<label class="btn">Import JSON files…<input type="file" accept=".json,application/json" multiple data-in="siteFiles" style="display:none"></label>`, "Stock") +
-    `<div class="grid g4 mb">${kpi("Producers on the portal", num(onB.length), "domains with a wine ticked B2B", "", "dark")}${kpi("Complete pages", num(onB.filter(d => d.sc >= 11).length), `≥ 11 of ${PROD_FIELDS.length} fields · portal producers`)}
-      ${kpi("With a photo", num(onB.filter(d => d.pr.image).length), `${num(onB.filter(d => d.pr.description).length)} with a description`)}${kpi("Web data import", imp ? fmtDs(imp.at) : "—", imp ? `${plural(imp.fields, "field")} filled${imp.drafts ? ` · ${num(imp.drafts)} draft` : ""}` : "not done")}</div>` +
-    `<div class="tbar">${chips("dom", "f", [["all", "All", all.length], ["alloc", "Allocation", all.filter(DOM_F.alloc).length], ["free", "Replenishable", all.filter(DOM_F.free).length], ["b2b", "On the portal", onB.length], ["todo", "Page to complete", all.filter(DOM_F.todo).length]])}<span class="sp"></span><input class="inp" style="width:260px" placeholder="Domain, region, code…" value="${esc(u.q)}" data-in="uiSet" data-v="dom" data-key="q"><button class="btn sm" data-act="lcols" data-v="domains">▥ Columns</button></div>
-    <div class="card">${table("dom", listCols("domains", DOM_COLS), ds, { sort: "sold", dir: -1, href: d => "#/domain/" + encodeURIComponent(d.name), empty: "No domain here." })}</div>`;
+    listBar("domains", defs, DOM_VIEWS) +
+    `<div class="small muted" style="margin:0 0 8px">${plural(ds.length, "domain")}${imp ? ` · web data imported ${fmtDs(imp.at)}` : ""}</div>` +
+    `<div class="card">${table("dom", listCols("domains", DOM_COLS), ds, { sort: "sold", dir: -1, href: d => "#/domain/" + encodeURIComponent(d.name), empty: "No domain here." })}</div>`;
 };
 V.domain = name => {
   const d = DOMAINS().find(x => x.name === name); if (!d) return ph("Domain not found");
@@ -150,7 +152,11 @@ V.domain = name => {
     : u.tab === "supply" ? `<div class="grid g2"><div class="card"><h3>Allocation</h3><div><span class="chk ${d.alloc ? "on" : ""}" data-act="domAlloc" data-d="${esc(name)}">${d.alloc ? "✓" : ""}</span> This domain is on allocation</div>
         <div class="form" style="grid-template-columns:1fr;margin-top:12px"><label>Next allocation / release<input value="${esc(o.next || "")}" data-in="allocField" data-d="${esc(name)}" data-f="next" placeholder="e.g. March 2027 — 2024 vintage"></label>
         <label>Allocation notes<textarea rows="3" data-in="allocField" data-d="${esc(name)}" data-f="note" placeholder="e.g. 120 btl / year, offer to Odette and Les Amis first">${esc(o.note || "")}</textarea></label></div></div>
-      <div class="card"><h3>Purchase orders</h3>${pos.map(p => `<div class="list-row"><a class="grow" href="#/po/${p.id}">${p.id} · ${fmtD(p.date)}</a>${badge(p.status, p.status === "Received" ? "g" : "b")}</div>`).join("") || `<div class="small muted">None yet.</div>`}</div></div></div>`
+      <div><div class="card"><h3>Order terms</h3><div class="form">
+        <label class="full">Order e-mail<input type="email" value="${esc(o.email || "")}" data-in="allocField" data-d="${esc(name)}" data-f="email" placeholder="orders@…"></label>
+        ${[["currency", "Currency", ["EUR", "SGD", "USD", "GBP", "CHF"]], ["incoterm", "Incoterm", ["EXW", "FCA", "FOB", "CIF", "DAP", "DDP"]]].map(([k, l, opts]) => `<label>${l}<select data-in="allocField" data-d="${esc(name)}" data-f="${k}">${opts.map(x => `<option ${supTerms(name)[k] === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>`).join("")}</div>
+        <p class="small muted" style="margin-bottom:0">Used for every new PO to this supplier.</p></div>
+      <div class="card"><h3>Purchase orders</h3>${pos.map(p => `<div class="list-row"><a class="grow" href="#/po/${p.id}">${p.id} · ${fmtD(p.date)}</a>${badge(p.status, p.status === "Received" ? "g" : "b")}</div>`).join("") || `<div class="small muted">None yet.</div>`}</div></div></div></div>`
     : producerCard(name, u.tab));
 };
 

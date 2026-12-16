@@ -33,7 +33,7 @@ function route(keep) {
   try { $("#page").innerHTML = V[cur.view](arg); } catch (e) { console.error(e); $("#page").innerHTML = ph("Something went wrong", esc(e.message), `<a class="btn" href="#/home">Home</a>`); }
   renderNav(cur.view); fitDocs();
   if (changed && keep !== true) { window.scrollTo(0, 0); closeModal(); } else window.scrollTo(0, y);
-  if (fk) { const el = $$("[data-in]").find(e => [e.dataset.in, e.dataset.v, e.dataset.key, e.dataset.f, e.dataset.id, e.dataset.i, e.dataset.c].join("|") === fk); if (el) { el.focus(); try { if (ss != null) el.setSelectionRange(ss, ss); } catch { } } }
+  if (fk) { const el = $$("[data-in]").find(e => [e.dataset.in, e.dataset.v, e.dataset.key, e.dataset.f, e.dataset.id, e.dataset.i, e.dataset.c].join("|") === fk); if (el) { el.focus(); try { if (ss != null) el.setSelectionRange(ss, ss); } catch { } if ("pickfree" in el.dataset && PKS.el) setTimeout(() => pickOpen(el), 60); } }
   const nav = NAV.find(n => n[0] === (SECTION[cur.view] || cur.view)); document.title = "Compass · " + (nav ? nav[2] : "Settings");
 }
 function globalSearch(q) {
@@ -68,12 +68,20 @@ document.addEventListener("click", e => {
 });
 let tmr;
 document.addEventListener("input", e => { const el = e.target; if (el.id === "gq") return globalSearch(el.value);
-  const h = el.dataset && el.dataset.in; if (!h || !LIVE.has(h) || el.tagName === "SELECT" || el.type === "file" || el.type === "date" || el.dataset.pick) return;
+  const h = el.dataset && el.dataset.in; if (!h || !LIVE.has(h) || el.tagName === "SELECT" || el.type === "file" || el.type === "date" || (el.dataset.pick && !("pickfree" in el.dataset))) return;
   if (h === "candField" && el.dataset.f !== "comments") return;
   clearTimeout(tmr); tmr = setTimeout(() => INP[h](el), h === "uiSet" || h === "lf" ? 350 : 450); });
 document.addEventListener("change", e => { const el = e.target; const h = el.dataset && el.dataset.in; if (!h || !INP[h]) return; clearTimeout(tmr); INP[h](el); });
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); $("#gres").classList.remove("on"); } if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#gq").focus(); } });
+/* top search: arrows and Enter, like every other picker */
+$("#gq").addEventListener("keydown", e => {
+  const all = $$("#gres a[href]"); if (!all.length || !["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
+  e.preventDefault(); let i = all.findIndex(a => a.classList.contains("cur"));
+  if (e.key === "Enter") { all[Math.max(0, i)].click(); e.target.blur(); return; }
+  i = i < 0 ? (e.key === "ArrowDown" ? 0 : all.length - 1) : (i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length;
+  all.forEach((a, n) => a.classList.toggle("cur", n === i)); all[i].scrollIntoView({ block: "nearest" });
+});
 document.addEventListener("dragover", e => { if (e.target.closest(".drop")) { e.preventDefault(); e.target.closest(".drop").classList.add("on"); } });
 document.addEventListener("dragleave", e => { const d = e.target.closest(".drop"); if (d) d.classList.remove("on"); });
 document.addEventListener("drop", e => { const d = e.target.closest(".drop"); if (!d) return; e.preventDefault(); d.classList.remove("on"); const inp = d.querySelector("input[type=file]"); if (inp && e.dataTransfer.files.length) { inp.files = e.dataTransfer.files; INP[inp.dataset.in](inp); } });

@@ -32,7 +32,7 @@ function listBar(id, defs, presets, init) {
     if (d.type === "date" || d.type === "range") { const t = d.type === "date" ? "date" : "number";
       return `<label>${d.l}<span class="rg"><input type="${t}" ${at(d.k + "_from")} value="${esc(f[d.k + "_from"] || "")}" placeholder="min" aria-label="${d.l} from"><input type="${t}" ${at(d.k + "_to")} value="${esc(f[d.k + "_to"] || "")}" placeholder="max" aria-label="${d.l} to"></span></label>`; }
     if (d.type === "sel") return `<label>${d.l}<select ${at(d.k)}><option value="">All</option>${d.opts.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${f[d.k] === String(v) ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select></label>`;
-    return `<label>${d.l}<input ${d.type === "pick" ? `data-pick="${d.pick}" autocomplete="off"` : ""} ${at(d.k)} value="${esc(f[d.k] || "")}" placeholder="${esc(d.ph || "")}"></label>`;
+    return `<label>${d.l}<input ${d.pick ? `data-pick="${d.pick}" ${d.type === "pick" ? "data-nonew" : "data-pickfree"} autocomplete="off"` : ""} ${at(d.k)} value="${esc(f[d.k] || "")}" placeholder="${esc(d.ph || "")}"></label>`;
   };
   return `<div class="tbar">${views.map(v => `<span class="chip ${cur && cur.i === v.i ? "on" : ""}" data-act="lview" data-v="${id}" data-flt="${esc(JSON.stringify(v.flt))}">${esc(v.n)}${v.saved != null && cur && cur.i === v.i ? ` <b data-act="lviewDel" data-v="${id}" data-i="${v.saved}" title="Delete this view">×</b>` : ""}</span>`).join("")}<span class="sp"></span>
       <button class="btn sm" data-act="lclear" data-v="${id}">Clear filters</button><button class="btn sm" data-act="lsave" data-v="${id}">★ Save view</button><button class="btn sm" data-act="lcols" data-v="${id}">▥ Columns</button></div>

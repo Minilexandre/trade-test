@@ -354,7 +354,7 @@ V.b2b = () => {
     const q = norm(u.q), base = u.show === "visible" ? vis : u.show === "changed" ? b2bCandidates().filter(p => b2bDiff(p, RC[p.sku]).length) : u.show === "instock" ? products.filter(p => p.isWine && p.avail > 0 && !b2bVis(p)) : products.filter(p => p.isWine);
     const rows = base.filter(p => !q || p.key.includes(q) || norm(p.sku).includes(q));
     body = `<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">${chips("b2b", "show", [["visible", "Visible on B2B", vis.length], ["changed", "To publish", changed], ["instock", "In stock, not on B2B", products.filter(p => p.isWine && p.avail > 0 && !b2bVis(p)).length], ["all", "All wines"]])}
-      <input class="grow" style="min-width:220px" placeholder="Search wine, domain, SKU…" data-in="uiSet" data-v="b2b" data-key="q" value="${esc(u.q)}"></div>
+      <input class="grow" style="min-width:220px" placeholder="Search wine, domain, SKU…" data-in="uiSet" data-v="b2b" data-key="q" data-pick="wine" data-pickfree autocomplete="off" value="${esc(u.q)}"></div>
       ${table("b2bc", [
         { k: "vis", l: "B2B", s: p => b2bVis(p) ? 1 : 0, f: p => `<span class="chk ${b2bVis(p) ? "on" : ""}" data-act="b2bVis" data-sku="${esc(p.sku)}" title="Visible on the portal">${b2bVis(p) ? "✓" : ""}</span>` },
         { k: "img", l: "Photo", sort: false, f: p => { const src = wineImg(p.sku);

@@ -6,25 +6,27 @@ const TERMS = ["Due on receipt", "7 days", "14 days", "30 days", "45 days", "60 
 const ACT_TYPES = [["Call", "☎"], ["Visit", "⌂"], ["Tasting", "🍷"], ["Email", "✉"], ["Note", "✎"], ["Task", "☐"]];
 const custHealth = n => { const s = cstats(n); if (!s.n) return ["No order", ""]; const gap = dayDiff(s.last, ASOF); return gap <= 21 ? ["Active", "g"] : gap <= 40 ? ["Slowing", "a"] : ["Dormant", "r"]; };
 
+const custDefs = () => { const uniq = f => [...new Set(customers.map(f).filter(Boolean))].sort();
+  return [{ k: "q", l: "Search", type: "text", pick: "cust", ph: "Name or address…", get: c => c.name + " " + c.addr },
+    { k: "rep", l: "Rep", type: "sel", opts: [...new Set(uniq(c => custRep(c.name)).concat(settings.me))], get: c => custRep(c.name) },
+    { k: "type", l: "Type", type: "sel", opts: CTYPES, get: c => c.type }, { k: "tier", l: "Price tier", type: "sel", opts: uniq(c => c.tier), get: c => c.tier }, { k: "terms", l: "Payment terms", type: "sel", opts: TERMS, get: c => c.terms },
+    { k: "health", l: "Status", type: "sel", opts: ["Active", "Slowing", "Dormant", "No order", ["back", "Slowing or dormant"]], get: c => custHealth(c.name)[0], match: (c, v) => v === "back" ? ["Slowing", "Dormant"].includes(custHealth(c.name)[0]) : custHealth(c.name)[0] === v },
+    { k: "last", l: "Last order", type: "date", get: c => cstats(c.name).last }, { k: "rev", l: "Revenue Nov–Dec", type: "range", get: c => cstats(c.name).rev }, { k: "due", l: "Balance", type: "range", get: c => custDue(c.name) }]; };
+const CUST_COLS = [
+  { k: "name", l: "Customer", f: c => `<div style="display:flex;gap:10px;align-items:center"><span class="av" style="width:30px;height:30px;font-size:11px;flex:none;background:${c.type === "Private client" ? "var(--brass)" : "var(--g)"}">${esc(initials(c.name))}</span><div><b>${esc(c.name)}</b>${c.isNew ? " " + badge("new", "au") : ""}<div class="small muted">${esc(c.type)}</div></div></div>` },
+  { k: "rep", l: "Rep", s: c => custRep(c.name), f: c => esc(custRep(c.name)) }, { k: "last", l: "Last order", s: c => cstats(c.name).last, f: c => fmtD(cstats(c.name).last) || `<span class="muted">—</span>` },
+  { k: "health", l: "Status", s: c => custHealth(c.name)[0], f: c => { const h = custHealth(c.name); return badge(h[0], h[1]); } },
+  { k: "n", l: "Orders", n: 1, s: c => cstats(c.name).n, f: c => num(cstats(c.name).n) }, { k: "rev", l: "Nov–Dec", n: 1, s: c => cstats(c.name).rev, f: c => money(cstats(c.name).rev) },
+  { k: "due", l: "Balance", n: 1, s: c => custDue(c.name), f: c => custDue(c.name) > 0 ? `<span class="${c.hold ? "red b" : ""}">${money(custDue(c.name), 2)}</span>` : `<span class="muted">—</span>` },
+  { k: "tier", l: "Price tier", off: true, f: c => esc(c.tier) }, { k: "terms", l: "Payment terms", off: true, f: c => esc(c.terms) }, { k: "addr", l: "Address", off: true, f: c => esc(c.addr) }];
 V.customers = () => {
-  const u = ui("cust", { who: settings.role === "sales" ? "mine" : "all", t: "", q: "" });
-  let list = customers; if (u.who === "mine") list = list.filter(c => custRep(c.name) === settings.me); if (u.t) list = list.filter(c => c.type === u.t);
-  if (u.q) list = list.filter(c => hasWords(c.name + " " + c.addr, u.q));
-  const act = list.filter(c => custHealth(c.name)[0] === "Active").length, dorm = list.filter(c => ["Slowing", "Dormant"].includes(custHealth(c.name)[0]));
-  return ph("Customers", "Every client who bought or got a quote in November – December, with their history, wines, prices, balance, contacts and your follow-up notes.",
+  const me = settings.me, init = { rep: settings.role === "sales" ? me : "" }, defs = custDefs(), list = listFilter("cust", defs, customers, init);
+  const views = [{ n: "My customers", flt: { rep: me } }, { n: "All customers", flt: { rep: "" } }, { n: "To win back", flt: { health: "back" } }, { n: "Balance due", flt: { due_from: "0.01" } }];
+  return ph("Customers", "Every client who ordered in November – December, with their history, wines, prices, balance, contacts and your follow-up notes.",
     `<button class="btn pri" data-act="custNew">+ New customer</button>`, "Sell") +
-    `<div class="grid g4 mb">${kpi("Customers", num(list.length), `${act} active in the last 3 weeks`)}${kpi("Revenue Nov–Dec", money(sum(list, c => cstats(c.name).rev)), "confirmed orders")}
-      ${kpi("To win back", dorm.length, "slowing or dormant")}${kpi("Balance due", money(sum(list, c => custDue(c.name))), list.filter(c => custDue(c.name) > 0).length + " accounts", "#/accounting")}</div>` +
-    `<div class="tbar">${chips("cust", "t", [["", "All types"], ...CTYPES.map(t => [t, t, list.length && customers.filter(c => c.type === t && (u.who !== "mine" || custRep(c.name) === settings.me)).length])])}</div>
-    <div class="tbar"><input class="inp" style="width:300px" placeholder="Search name or address…" value="${esc(u.q)}" data-in="uiSet" data-v="cust" data-key="q"><span class="sp"></span>
-      <select data-in="uiSet" data-v="cust" data-key="who"><option value="mine" ${u.who === "mine" ? "selected" : ""}>My customers</option><option value="all" ${u.who === "all" ? "selected" : ""}>All customers</option></select></div>` +
-    `<div class="card">${table("cust", [
-      { k: "name", l: "Customer", f: c => `<div style="display:flex;gap:10px;align-items:center"><span class="av" style="width:30px;height:30px;font-size:11px;flex:none;background:${c.type === "Private client" ? "var(--brass)" : "var(--g)"}">${esc(initials(c.name))}</span><div><b>${esc(c.name)}</b>${c.isNew ? " " + badge("new", "au") : ""}<div class="small muted">${esc(c.type)}</div></div></div>` },
-      { k: "rep", l: "Rep", s: c => custRep(c.name), f: c => esc(custRep(c.name)) }, { k: "last", l: "Last order", s: c => cstats(c.name).last, f: c => fmtD(cstats(c.name).last) || `<span class="muted">—</span>` },
-      { k: "health", l: "Status", s: c => custHealth(c.name)[0], f: c => { const h = custHealth(c.name); return badge(h[0], h[1]); } },
-      { k: "n", l: "Orders", n: 1, s: c => cstats(c.name).n, f: c => num(cstats(c.name).n) }, { k: "rev", l: "Nov–Dec", n: 1, s: c => cstats(c.name).rev, f: c => money(cstats(c.name).rev) },
-      { k: "due", l: "Balance", n: 1, s: c => custDue(c.name), f: c => custDue(c.name) > 0 ? `<span class="${c.hold ? "red b" : ""}">${money(custDue(c.name), 2)}</span>` : `<span class="muted">—</span>` }], list,
-      { sort: "rev", dir: -1, href: c => "#/customer/" + encodeURIComponent(c.name), empty: "No customer matches." })}</div>`;
+    listBar("cust", defs, views, init) +
+    `<div class="small muted" style="margin:0 0 8px">${plural(list.length, "customer")} · ${money(sum(list, c => cstats(c.name).rev))} confirmed Nov–Dec · ${money(sum(list, c => custDue(c.name)))} balance due</div>` +
+    `<div class="card">${table("cust", listCols("cust", CUST_COLS), list, { sort: "rev", dir: -1, href: c => "#/customer/" + encodeURIComponent(c.name), empty: "No customer matches these filters." })}</div>`;
 };
 
 V.customer = name => {
@@ -45,15 +47,14 @@ V.customer = name => {
         ${s.top.slice(0, 6).map(t => { const pp = PM[t.sku]; return `<div class="list-row"><div class="grow">${plink(t.sku)}<div class="small muted">${num(t.qty)} btl · ${plural(t.n, "order")} · last ${fmtDs(t.last)} at ${money(t.price, 2)}</div></div>${pp ? statusBadge(pp.status) : ""}<span class="small ${pp && pp.avail <= 0 ? "red" : "muted"}">${pp ? num(pp.avail) + " avail." : ""}</span></div>`; }).join("") || `<div class="muted">No order in Nov–Dec.</div>`}</div></div>
       <div><div class="card"><h3>Follow-up</h3>${tasks.map(a => `<div class="list-row"><span class="chk" data-act="actDone" data-id="${a.id}"></span><div class="grow">${esc(a.text)}<div class="small ${a.due && a.due <= ASOF ? "red" : "muted"}">${a.due ? "due " + fmtD(a.due) : "no date"}</div></div></div>`).join("") || `<div class="muted small">No open task.</div>`}
         <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">${ACT_TYPES.map(([t, i]) => `<button class="btn sm" data-act="actNew" data-c="${esc(name)}" data-t="${t}">${i} ${t}</button>`).join("")}</div></div>
-      <div class="card"><h3>Main contact</h3>${contacts[0] ? `<div class="b">${esc(contacts[0].name)}</div><div class="small muted">${esc(contacts[0].role || "")}</div><div class="small">${esc(contacts[0].email || "")}${contacts[0].phone ? " · " + esc(contacts[0].phone) : ""}</div>` : `<div class="small muted">No contact yet.</div>`}
-        <button class="btn sm" style="margin-top:10px" data-act="chip" data-v="c-${esc(name)}" data-key="tab" data-val="contacts">Manage contacts</button></div>
+      <div class="card"><h3>Main contact</h3>${contacts[0] ? `<div class="b">${esc(contacts[0].name)}</div><div class="small muted">${esc(contacts[0].role || "")}</div><div class="small">${esc(contacts[0].email || "")}${contacts[0].phone ? " · " + esc(contacts[0].phone) : ""}</div>` : `<div class="small muted">No contact yet.</div>`}</div>
       ${p.delivery ? `<div class="card"><h3>Delivery instructions</h3><div class="small">${esc(p.delivery)}</div></div>` : ""}</div></div>`;
   }
   if (u.tab === "sales") { const F = { all: () => 1, quote: r => r.kind === "quote", order: r => r.kind === "order", inv: r => r.invoiced, unpaid: r => r.invoiced && !r.paid };
     body = `<div class="tbar">${chips("c-" + name, "st", [["all", "All", s.rows.length], ["quote", "Unconfirmed", s.quotes.length], ["order", "Confirmed", s.orders.length], ["inv", "Invoices", s.rows.filter(F.inv).length], ["unpaid", "Unpaid", s.unpaid.length]])}</div><div class="card">${docTable("c-s-" + name, s.rows.filter(F[u.st] || F.all))}</div>`; }
   if (u.tab === "wines") { const words = norm(u.q || "").split(/\s+/).filter(Boolean);
     const bought = !words.length ? s.top : s.top.filter(t => { const p = PM[t.sku] || {}, hay = norm([pname(t.sku), t.sku, p.brand, p.region, p.appellation, p.grape, p.country].filter(Boolean).join(" ")); return words.every(w => hay.includes(w)); });
-    body = `<div class="tbar"><input class="inp" style="width:340px;max-width:100%" type="search" placeholder="Has ${esc(name)} bought…? Wine, producer, SKU" value="${esc(u.q || "")}" data-in="uiSet" data-v="c-${esc(name)}" data-key="q"><span class="sp"></span>
+    body = `<div class="tbar"><input class="inp" style="width:340px;max-width:100%" type="search" placeholder="Has ${esc(name)} bought…? Wine, producer, SKU" value="${esc(u.q || "")}" data-in="uiSet" data-v="c-${esc(name)}" data-key="q" data-pick="wine" data-pickfree autocomplete="off"><span class="sp"></span>
       ${words.length ? `<span class="small ${bought.length ? "" : "red"}">${bought.length ? `Yes: ${plural(bought.length, "wine")}, ${num(sum(bought, t => t.qty))} btl` : "Not in their Nov–Dec 2026 purchases"}</span>` : ""}</div><div class="card">${table("c-w-" + name, [
       { k: "sku", l: "Wine", s: t => pname(t.sku), f: t => plink(t.sku) + `<div class="small muted">${esc(t.sku)}</div>` }, { k: "qty", l: "Bottles", n: 1 }, { k: "n", l: "Orders", n: 1 }, { k: "last", l: "Last bought", f: t => fmtD(t.last) },
       { k: "price", l: "Last price", n: 1, f: t => money(t.price, 2) }, { k: "ws", l: "Wholesale", n: 1, s: t => PM[t.sku]?.ws || 0, f: t => PM[t.sku] ? money(PM[t.sku].ws, 2) : "" },
@@ -108,9 +109,8 @@ Object.assign(ACT, {
       <label>Payment terms<select id="ncTe">${TERMS.map(t => `<option ${t === "30 days" ? "selected" : ""}>${t}</option>`).join("")}</select></label><label class="full">Billing address<input id="ncA"></label>
       <label>Contact name<input id="ncC"></label><label>Contact email<input id="ncE"></label></div><p class="small muted">Created here only — add it in Cin7 too before invoicing.</p>`,
       `<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="custCreate">Create</button>`); },
-  custCreate() { const n = $("#ncN").value.trim(); if (!n) return; if (CM[n]) { toast("This customer already exists"); return; }
-    NEWC.upsert({ id: n, name: n, addr: $("#ncA").value.trim(), due: 0, hold: 0, last: "" }); CPROF.set(n, { type: $("#ncT").value, terms: $("#ncTe").value, rep: settings.me, contacts: $("#ncC").value.trim() ? [{ name: $("#ncC").value.trim(), email: $("#ncE").value.trim(), role: "Main contact" }] : [] });
-    const c = buildCustomer({ name: n, addr: $("#ncA").value.trim(), isNew: true }); customers.push(c); CM[n] = c; closeModal(); location.hash = "#/customer/" + encodeURIComponent(n); },
+  custCreate() { const n = $("#ncN").value.trim(); if (!n) return; if (customers.some(c => norm(c.name) === norm(n))) { toast("This customer already exists"); return; }
+    newCustomer(n, { addr: $("#ncA").value.trim(), prof: { type: $("#ncT").value, terms: $("#ncTe").value, rep: settings.me, contacts: $("#ncC").value.trim() ? [{ name: $("#ncC").value.trim(), email: $("#ncE").value.trim(), role: "Main contact" }] : [] } }); closeModal(); location.hash = "#/customer/" + encodeURIComponent(n); },
   custQuote(el) { quoteFor(el.dataset.c, []); },
   custQuoteFav(el) { quoteFor(el.dataset.c, cstats(el.dataset.c).top.filter(t => PM[t.sku] && PM[t.sku].avail > 0).slice(0, 6).map(t => ({ sku: t.sku }))); },
   custQuoteSku(el) { quoteFor(el.dataset.c, [{ sku: el.dataset.sku }]); },

@@ -2,8 +2,12 @@
 "use strict";
 const PO_FLOW = ["Draft", "Sent", "Confirmed", "Shipped", "Received"];
 const poValue = po => sum(po.lines, l => l.qty * l.cost);
+/* what the supplier's sheet says, else what the last PO used */
+function supTerms(name) { const a = ALLOCK.get(name), last = PO.all().filter(p => p.supplier === name).sort(by(p => p.date, -1))[0] || {};
+  return { currency: a.currency || last.currency || "EUR", incoterm: a.incoterm || last.incoterm || "EXW", email: a.email || "" }; }
 function newPO(supplier, o = {}) { const id = "PO-G" + String(seq("po")).padStart(4, "0");
-  return PO.upsert(Object.assign({ id, supplier, date: today(), status: "Draft", currency: "EUR", incoterm: "EXW", invNo: "", lines: [], notes: "", shipment: "", source: "Manual", by: settings.me }, o)); }
+  const t = supTerms(supplier);
+  return PO.upsert(Object.assign({ id, supplier, date: today(), status: "Draft", currency: t.currency, incoterm: t.incoterm, invNo: "", lines: [], notes: "", shipment: "", source: "Manual", by: settings.me }, o)); }
 function addToPOs(items) { const made = {};
   for (const it of items) { const p = PM[it.sku]; const sup = p?.brand || "Unknown supplier";
     const po = PO.all().find(x => x.status === "Draft" && x.supplier === sup) || newPO(sup, { source: "Reorder suggestions" });
@@ -12,16 +16,26 @@ function addToPOs(items) { const made = {};
   return made; }
 const poBadge = s => badge(s, { Draft: "", Sent: "b", Confirmed: "v", Shipped: "a", Received: "g" }[s] ?? "");
 
+const poDefs = rows => { const uniq = g => [...new Set(rows.map(g).filter(Boolean))].sort();
+  return [{ k: "q", l: "Search", type: "text", pick: "sup", ph: "PO, supplier, invoice…", get: p => p.id + " " + p.supplier + " " + (p.invNo || "") },
+    { k: "status", l: "Status", type: "sel", opts: [["open", "Open (not received)"], ...PO_FLOW], get: p => p.status, match: (p, v) => v === "open" ? p.status !== "Received" : p.status === v },
+    { k: "supplier", l: "Supplier", type: "pick", pick: "sup", get: p => p.supplier, match: (p, v) => hasWords(p.supplier, v) },
+    { k: "currency", l: "Currency", type: "sel", opts: uniq(p => p.currency || "EUR"), get: p => p.currency || "EUR" }, { k: "incoterm", l: "Incoterm", type: "sel", opts: uniq(p => p.incoterm), get: p => p.incoterm },
+    { k: "date", l: "Created", type: "date", get: p => p.date }, { k: "val", l: "Value", type: "range", get: poValue }]; };
+const PO_COLS = [
+  { k: "id", l: "PO", f: p => `<b>${p.id}</b>` }, { k: "supplier", l: "Supplier", f: p => `${esc(p.supplier)}${p.invNo ? `<div class="small muted">invoice ${esc(p.invNo)}</div>` : ""}` }, { k: "date", l: "Created", f: p => fmtD(p.date) },
+  { k: "lines", l: "Wines", n: 1, s: p => p.lines.length, f: p => p.lines.length }, { k: "btl", l: "Bottles", n: 1, s: p => sum(p.lines, l => l.qty), f: p => num(sum(p.lines, l => l.qty)) },
+  { k: "val", l: "Value", n: 1, s: poValue, f: p => `${esc(p.currency || "EUR")} ${num(poValue(p), 2)}` }, { k: "status", l: "Status", f: p => poBadge(p.status) },
+  { k: "shipment", l: "Shipment", f: p => p.shipment ? `<a href="#/shipment/${p.shipment}">${esc(SHIP.get(p.shipment)?.ref || "")}</a>` : "" },
+  { k: "incoterm", l: "Incoterm", off: true }, { k: "ready", l: "Ready date", off: true, f: p => fmtD(p.ready) }];
+const PO_VIEWS = [{ n: "Open", flt: { status: "open" } }, { n: "Drafts", flt: { status: "Draft" } }, { n: "All", flt: { status: "" } }];
 V.purchasing = () => {
-  const u = ui("purch", { tab: "pos", f: "open" }); const all = PO.all();
+  const u = ui("purch", { tab: "pos" }); const all = PO.all();
   const sug = products.map(p => ({ p, need: suggestQty(p) })).filter(x => x.need > 0);
-  const F = { open: p => p.status !== "Received", draft: p => p.status === "Draft", all: () => 1 };
   let body = "";
-  if (u.tab === "pos") body = `<div class="tbar">${chips("purch", "f", [["open", "Open", all.filter(F.open).length], ["draft", "Drafts", all.filter(F.draft).length], ["all", "All", all.length]])}</div><div class="card">${table("pos", [
-      { k: "id", l: "PO", f: p => `<b>${p.id}</b>` }, { k: "supplier", l: "Supplier", f: p => `${esc(p.supplier)}${p.invNo ? `<div class="small muted">invoice ${esc(p.invNo)}</div>` : ""}` }, { k: "date", l: "Created", f: p => fmtD(p.date) },
-      { k: "lines", l: "Wines", n: 1, s: p => p.lines.length, f: p => p.lines.length }, { k: "btl", l: "Bottles", n: 1, s: p => sum(p.lines, l => l.qty), f: p => num(sum(p.lines, l => l.qty)) },
-      { k: "val", l: "Value", n: 1, s: poValue, f: p => `${esc(p.currency || "EUR")} ${num(poValue(p), 2)}` }, { k: "status", l: "Status", f: p => poBadge(p.status) },
-      { k: "shipment", l: "Shipment", f: p => p.shipment ? `<a href="#/shipment/${p.shipment}">${esc(SHIP.get(p.shipment)?.ref || "")}</a>` : "" }], all.filter(F[u.f]), { sort: "date", dir: -1, href: p => "#/po/" + p.id, empty: "No purchase order yet — import a supplier invoice or start from the suggestions." })}</div>`;
+  if (u.tab === "pos") { const init = { status: "open" }, defs = poDefs(all), list = listFilter("pos", defs, all, init);
+    body = listBar("pos", defs, PO_VIEWS, init) + `<div class="small muted" style="margin:0 0 8px">${plural(list.length, "purchase order")} · ${num(sum(list, p => sum(p.lines, l => l.qty)))} bottles</div>` +
+      `<div class="card">${table("pos", listCols("pos", PO_COLS), list, { sort: "date", dir: -1, href: p => "#/po/" + p.id, empty: "No purchase order here — import a supplier invoice or start from the suggestions." })}</div>`; }
   if (u.tab === "suggest") { const sel = ui("purch").sel ||= {}; const groups = groupBy(sug, x => x.p.brand || "Unknown supplier");
     body = `<div class="notice info">Wines whose cover is below ${settings.targetWeeks} weeks, with enough to cover ${settings.targetWeeks} weeks + ${settings.leadWeeks} weeks lead time, rounded to full cases. <b>Allocated domains are excluded.</b></div>
       <div class="tbar"><span class="chip" data-act="sugAll">Select all</span><span class="chip" data-act="sugNone">Clear</span><span class="sp"></span><button class="btn pri" data-act="sugToPO">Create draft POs from selection (${Object.values(sel).filter(Boolean).length})</button></div>
@@ -35,7 +49,6 @@ V.purchasing = () => {
       <p class="small muted">Import the file in Cin7 Core (Inventory → Products → Import) so the new SKUs exist there before the PO is keyed in.</p></div>`; }
   return ph("Purchase orders", "Prepare POs for the domains: from a <b>supplier invoice or proforma</b> (PDF, photo, Excel or pasted text), from the depletion suggestions, or by hand. New vintages are created on the fly. Purchasing is read-only in Cin7 for this profile, so each PO comes with a Cin7 import file.",
     `<button class="btn" data-act="poNew">+ Blank PO</button><a class="btn gold" href="#/poimport">⇪ From supplier invoice</a>`, "Buy & ship") +
-    `<div class="grid g4 mb">${kpi("Open POs", all.filter(F.open).length, money(sum(all.filter(F.open), poValue)).replace("$", "€") + " at cost", "", "dark")}${kpi("Drafts to send", all.filter(F.draft).length, "")}${kpi("To reorder", sug.length, "wines below target cover")}${kpi("New products", NEWP.all().length, "to add in Cin7")}</div>` +
     tabs("purch", [["pos", "Purchase orders", all.length], ["suggest", "Reorder suggestions", sug.length], ["newp", "New products", NEWP.all().length]]) + body;
 };
 
@@ -187,13 +200,25 @@ function packing(s) { const lines = []; (s.pos || []).forEach(id => { const po =
   lines.push({ po: po.id, supplier: po.supplier, sku: l.sku, qty: l.qty, cs, cases, kg: l.qty * (Number(p?.size) >= 150 ? 3.2 : 1.35) + cases * 0.8 }); }); });
   const cases = sum(lines, l => l.cases); return { lines, cases, bottles: sum(lines, l => l.qty), kg: sum(lines, l => l.kg), pallets: Math.ceil(cases / 60) }; }
 function newShip() { return SHIP.upsert({ id: uid("SH"), ref: "GAL-" + ASOF.slice(0, 4) + "-" + String(seq("ship")).padStart(2, "0"), type: "20' reefer", carrier: "", container: "", bl: "", booking: "", vessel: "", voyage: "", pol: "Le Havre, FR", pod: "Singapore", forwarder: "", etd: "", eta: "", status: "Planning", pos: [], events: [] }); }
+const shipLanded = s => ["Arrived", "Cleared", "Delivered"].includes(s.status);
+const shipDefs = rows => { const uniq = g => [...new Set(rows.map(g).filter(Boolean))].sort();
+  return [{ k: "q", l: "Search", type: "text", ph: "Ref, vessel, container, supplier…", get: s => [s.ref, s.vessel, s.container, s.bl, ...(s.pos || []).map(id => PO.get(id)?.supplier)].join(" ") },
+    { k: "status", l: "Status", type: "sel", opts: [...SHIP_FLOW, ["open", "Not arrived yet"]], get: s => s.status, match: (s, v) => v === "open" ? !shipLanded(s) : s.status === v },
+    { k: "supplier", l: "Supplier", type: "pick", pick: "sup", get: s => (s.pos || []).map(id => PO.get(id)?.supplier || "").join(" "), match: (s, v) => (s.pos || []).some(id => hasWords(PO.get(id)?.supplier || "", v)) },
+    { k: "carrier", l: "Carrier", type: "sel", opts: uniq(s => s.carrier), get: s => s.carrier }, { k: "etd", l: "ETD", type: "date", get: s => s.etd }, { k: "eta", l: "ETA", type: "date", get: s => s.eta }]; };
+const SHIP_COLS = [
+  { k: "ref", l: "Shipment", f: s => `<b>${esc(s.ref)}</b>` }, { k: "status", l: "Status", f: s => badge(s.status, s.status === "On water" ? "b" : shipLanded(s) ? "g" : "") },
+  { k: "carrier", l: "Carrier", f: s => `${esc(s.carrier || "—")}${s.vessel ? `<div class="small muted">${esc(s.vessel)}</div>` : ""}` }, { k: "container", l: "Container", f: s => `<span class="mono">${esc(s.container || "")}</span>` },
+  { k: "etd", l: "ETD", f: s => fmtD(s.etd) }, { k: "eta", l: "ETA", f: s => `${fmtD(s.eta)}${s.eta && !shipLanded(s) ? `<div class="small muted">${dayDiff(ASOF, s.eta) >= 0 ? dayDiff(ASOF, s.eta) + " days to go" : "ETA passed"}</div>` : ""}` },
+  { k: "npo", l: "POs", n: 1, s: s => (s.pos || []).length, f: s => (s.pos || []).length }, { k: "cases", l: "Cases", n: 1, s: s => packing(s).cases, f: s => num(packing(s).cases) }, { k: "btl", l: "Bottles", n: 1, s: s => packing(s).bottles, f: s => num(packing(s).bottles) },
+  { k: "type", l: "Type", off: true }, { k: "pol", l: "Port of loading", off: true }, { k: "forwarder", l: "Forwarder", off: true }, { k: "bl", l: "Bill of lading", off: true }];
+const SHIP_VIEWS = [{ n: "All shipments", flt: {} }, { n: "Not arrived", flt: { status: "open" } }, { n: "Booked", flt: { status: "Booked" } }, { n: "On water", flt: { status: "On water" } }, { n: "Arrived", flt: { status: "Arrived" } }];
 V.shipments = () => {
-  const all = SHIP.all();
+  const all = SHIP.all(), defs = shipDefs(all), list = listFilter("ship", defs, all);
   return ph("Shipments", "Group confirmed POs into a container, build the packing list for the forwarder and <b>track the vessel</b>: give the carrier's container or BL number and Compass opens the right tracking page, checks the number and follows the voyage.",
     `<button class="btn pri" data-act="shipNew">+ New shipment</button>`, "Buy & ship") +
-    `<div class="grid g4 mb">${kpi("On the water", all.filter(s => s.status === "On water").length, "", "", "dark")}${kpi("Booked", all.filter(s => s.status === "Booked").length, "")}${kpi("Arriving ≤ 14 days", all.filter(s => s.eta && dayDiff(ASOF, s.eta) <= 14 && dayDiff(ASOF, s.eta) >= 0).length, "")}${kpi("Bottles inbound", num(sum(all.filter(s => !["Arrived", "Cleared", "Delivered"].includes(s.status)), s => packing(s).bottles)), "")}</div>` +
-    `<div class="grid g2">${all.map(s => { const pk = packing(s); return `<div class="card kpi link" data-act="go" data-h="#/shipment/${s.id}"><h3>${esc(s.ref)}<span class="r">${badge(s.status, s.status === "On water" ? "b" : ["Arrived", "Cleared", "Delivered"].includes(s.status) ? "g" : "")}</span></h3>
-      ${voyage(s)}<dl class="kv tight" style="margin-top:10px"><dt>Carrier</dt><dd>${esc(s.carrier || "—")}${s.vessel ? " · " + esc(s.vessel) : ""}</dd><dt>Container</dt><dd class="mono">${esc(s.container || "—")}</dd><dt>Load</dt><dd>${(s.pos || []).length} PO · ${num(pk.cases)} cases · ${num(pk.bottles)} btl</dd></dl></div>`; }).join("") || `<div class="card empty">No shipment yet. Confirm a PO, then load it into a shipment.</div>`}</div>`;
+    listBar("ship", defs, SHIP_VIEWS) + `<div class="small muted" style="margin:0 0 8px">${plural(list.length, "shipment")} · ${num(sum(list, s => packing(s).bottles))} bottles</div>` +
+    `<div class="card">${table("ship", listCols("ship", SHIP_COLS), list, { sort: "eta", dir: -1, href: s => "#/shipment/" + s.id, empty: all.length ? "No shipment matches these filters." : "No shipment yet. Confirm a PO, then load it into a shipment." })}</div>`;
 };
 function voyage(s) {
   if (!s.etd || !s.eta) return `<div class="small muted">Set ETD and ETA to follow the voyage.</div>`;
@@ -255,7 +280,7 @@ Object.assign(ACT, {
   poDelLine(el) { const po = PO.get(el.dataset.id); po.lines.splice(+el.dataset.i, 1); PO.upsert(po); rerender(); },
   poDel(el) { if (!confirm("Delete this PO?")) return; PO.remove(el.dataset.id); location.hash = "#/purchasing"; },
   poPrint(el) { printHTML(docHTML(poDocData(PO.get(el.dataset.id)))); },
-  poMail(el) { const po = PO.get(el.dataset.id); showMail(`Purchase order ${po.id} — Galiena`, "", `Bonjour,\n\nPlease find our purchase order ${po.id}${po.invNo ? " (your invoice " + po.invNo + ")" : ""}:\n\n` + po.lines.map(l => `  ${String(l.qty).padStart(4)} btl  ${pname(l.sku)}  @ ${po.currency || "EUR"} ${num(l.cost, 2)}`).join("\n") +
+  poMail(el) { const po = PO.get(el.dataset.id); showMail(`Purchase order ${po.id} — Galiena`, supTerms(po.supplier).email, `Bonjour,\n\nPlease find our purchase order ${po.id}${po.invNo ? " (your invoice " + po.invNo + ")" : ""}:\n\n` + po.lines.map(l => `  ${String(l.qty).padStart(4)} btl  ${pname(l.sku)}  @ ${po.currency || "EUR"} ${num(l.cost, 2)}`).join("\n") +
     `\n\nTotal ${po.currency || "EUR"} ${num(poValue(po), 2)} · ${po.incoterm || "EXW"}\nDelivery to our forwarder — we will confirm the pick-up date.\n\nBest regards,\n${settings.me}\n${CO.name}`); },
   poCsv(el) { const po = PO.get(el.dataset.id); saveFile(`${po.id}-cin7.csv`, csv([["Supplier", "SupplierInvoiceNumber", "ProductCode", "ProductName", "Quantity", "Price", "Currency"], ...po.lines.map(l => [po.supplier, po.invNo || "", l.sku, pname(l.sku), l.qty, l.cost, po.currency || "EUR"])])); },
   poToShip(el) { const po = PO.get(el.dataset.id); let sid = $("#poShip").value; if (!sid) { toast("Choose a shipment"); return; } if (sid === "__new") sid = newShip().id;
