@@ -282,10 +282,11 @@ function matchProducts(q, cust, pool = products) {
     if (exact && p === exact) { scored.push([p, 9]); continue; }
     let s = 0; for (const w of toks) { if (p.key.includes(" " + w)) s += w.length > 3 ? 1 : .5; else if (w.length > 4 && p.key.includes(w.slice(0, 5))) s += .4; }
     if (!s) continue;
+    const fit = Math.min(1, s / Math.max(1, toks.reduce((n, w) => n + (w.length > 3 ? 1 : .5), 0))); /* share of the words found */
     s = s / Math.max(2, toks.length);
     const pv = String(p.vint || "").slice(-2);
     if (vint && pv === vint) s += .35; else if (vint && pv) s -= .25;
-    if (hist.has(p.sku)) s += .3;
+    if (hist.has(p.sku)) s += .3 * fit; /* a habit only counts as much as the words match */
     if (p.avail > 0) s += .08; s += Math.min(.1, p.rate / 50);
     if (!p.isWine) s -= .3;
     scored.push([p, s]);
